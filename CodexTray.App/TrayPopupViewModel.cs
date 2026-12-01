@@ -216,6 +216,8 @@ internal sealed partial class TrayPopupViewModel : ObservableObject
 
     public IRelayCommand OpenRepositoryCommand { get; }
 
+    public IRelayCommand ViewOpenAiBalanceCommand { get; }
+
     public IAsyncRelayCommand RefreshCommand { get; }
 
     public IAsyncRelayCommand<PageItem> RetrySourceCommand { get; }
@@ -579,6 +581,7 @@ internal sealed partial class TrayPopupViewModel : ObservableObject
         GeminiTokenCost = new TokenCostDashboardViewModel(showSpeed: true);
         OpenCodeTokenCost = new TokenCostDashboardViewModel(showSpeed: true);
         OpenRepositoryCommand = new RelayCommand(() => OpenUrl(CodexTrayDefaults.RepositoryUrl));
+        ViewOpenAiBalanceCommand = new RelayCommand(() => OpenUrl(CodexTrayDefaults.OpenAiBillingUrl));
         RefreshCommand = new AsyncRelayCommand(refreshAsync);
         retryAsync ??= (_, _) => RefreshCommand.CanExecute(null) ? RefreshCommand.ExecuteAsync(null) : Task.CompletedTask;
         RetrySourceCommand = new AsyncRelayCommand<PageItem>(page => retryAsync(page, null), AsyncRelayCommandOptions.AllowConcurrentExecutions);
@@ -1505,11 +1508,10 @@ internal sealed partial class TrayPopupViewModel : ObservableObject
         void AddApi(ApiMonitorViewModel api)
         {
             string provider = api.ProviderOptions.Contains(api.Provider) ? api.Provider : "Unknown API";
-            bool openAiUsageOnly = api.IsOpenAi && !api.HasMonthlyStartingCredit;
-            Add(provider + (openAiUsageOnly ? " used" : " balance"), api.BalanceState);
+            Add(provider + (api.IsOpenAi ? " monthly spend" : " balance"), api.BalanceState);
             if (api.HasSecondaryDisplay)
             {
-                Add(provider + (api.IsOpenAi ? " used" : " usage"), api.UsedState);
+                Add(provider + " usage", api.UsedState);
             }
         }
 

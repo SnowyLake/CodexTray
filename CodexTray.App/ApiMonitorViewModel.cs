@@ -86,13 +86,10 @@ internal sealed partial class ApiMonitorViewModel : ObservableObject
 
             OnPropertyChanged(nameof(IsNewApi));
             OnPropertyChanged(nameof(IsOpenAi));
-            OnPropertyChanged(nameof(HasMonthlyStartingCredit));
             OnPropertyChanged(nameof(HasSecondaryDisplay));
             OnPropertyChanged(nameof(PrimaryDisplayLabel));
-            OnPropertyChanged(nameof(SecondaryDisplayLabel));
             OnPropertyChanged(nameof(CredentialLabel));
             OnPropertyChanged(nameof(DisplayName));
-            ToggleEditingCommand.NotifyCanExecuteChanged();
         }
     }
 
@@ -121,29 +118,15 @@ internal sealed partial class ApiMonitorViewModel : ObservableObject
     [ObservableProperty]
     public partial string UserId { get; set; }
 
-    [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(HasMonthlyStartingCredit))]
-    [NotifyPropertyChangedFor(nameof(HasSecondaryDisplay))]
-    [NotifyPropertyChangedFor(nameof(PrimaryDisplayLabel))]
-    public partial string MonthlyStartingCredit { get; set; } = string.Empty;
-
-    [ObservableProperty]
-    [NotifyCanExecuteChangedFor(nameof(ToggleEditingCommand))]
-    public partial string UsageResetDayText { get; set; }
-
-    private int? ParsedUsageResetDay => int.TryParse(UsageResetDayText, out int day) && day is >= 1 and <= 31 ? day : null;
-
     public bool IsNewApi => m_Provider == ApiMonitorSettings.NewApiProvider;
 
     public bool IsOpenAi => m_Provider == ApiMonitorSettings.OpenAiProvider;
 
-    public bool HasMonthlyStartingCredit => IsOpenAi && ApiMonitorSettings.ParseMonthlyStartingCredit(MonthlyStartingCredit) != null;
-
-    public bool HasSecondaryDisplay => IsNewApi || HasMonthlyStartingCredit ||
+    public bool HasSecondaryDisplay => IsNewApi ||
         (m_Provider is ApiMonitorSettings.OpenRouterProvider or ApiMonitorSettings.VercelProvider &&
          !string.IsNullOrEmpty(UsedDisplay) && UsedDisplay != "N/A");
 
-    public string PrimaryDisplayLabel => IsOpenAi && !HasMonthlyStartingCredit ? "Used:" : "Balance:";
+    public string PrimaryDisplayLabel => IsOpenAi ? "Used(month):" : "Balance:";
 
     public string SecondaryDisplayLabel => "Used:";
 
@@ -182,10 +165,6 @@ internal sealed partial class ApiMonitorViewModel : ObservableObject
         BaseUrl = settings.BaseUrl;
         ApiKey = settings.ApiKey;
         UserId = settings.UserId;
-        UsageResetDayText = (settings.UsageResetDay ?? 1).ToString(System.Globalization.CultureInfo.InvariantCulture);
-        MonthlyStartingCredit = settings.MonthlyStartingCredit is decimal credit
-            ? credit.ToString("0.##", System.Globalization.CultureInfo.InvariantCulture)
-            : string.Empty;
         IsEditing = isEditing;
         IsPending = isPending;
     }
@@ -203,8 +182,6 @@ internal sealed partial class ApiMonitorViewModel : ObservableObject
             BaseUrl = BaseUrl,
             ApiKey = ApiKey,
             UserId = UserId,
-            UsageResetDay = ParsedUsageResetDay,
-            MonthlyStartingCredit = ApiMonitorSettings.ParseMonthlyStartingCredit(MonthlyStartingCredit),
         }.Normalize();
     }
 
@@ -246,7 +223,7 @@ internal sealed partial class ApiMonitorViewModel : ObservableObject
         BalanceState.Update(result.Available, result.UpdatedAt, result.Error);
         bool hasUsage = !string.IsNullOrEmpty(result.UsedDisplay) && result.UsedDisplay != "N/A";
         UsedState.Update(hasUsage, result.UpdatedAt, result.UsedError.Length > 0 ? result.UsedError : result.Error);
-        bool showUsedTooltip = Provider != ApiMonitorSettings.DeepSeekProvider && (!IsOpenAi || HasMonthlyStartingCredit);
+        bool showUsedTooltip = Provider != ApiMonitorSettings.DeepSeekProvider && !IsOpenAi;
         StatusTooltip = $"{PrimaryDisplayLabel} {BalanceState.Tooltip}" +
             (showUsedTooltip ? $"\n{SecondaryDisplayLabel} {UsedState.Tooltip}" : string.Empty);
         StatusText = result.Available
@@ -271,14 +248,9 @@ internal sealed partial class ApiMonitorViewModel : ObservableObject
             return;
         }
 
-        if (!IsOpenAi)
-        {
-            UsageResetDayText = "1";
-        }
         IsPending = false;
         EditingSaved?.Invoke(this, EventArgs.Empty);
     }
 
-    private bool CanToggleEditing() => !IsEditing || (!HasInvalidBaseUrl && (!IsOpenAi || ParsedUsageResetDay.HasValue));
-
+    private bool CanToggleEditing() => !IsEditing || !HasInvalidBaseUrl;
 }

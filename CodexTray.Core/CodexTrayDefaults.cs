@@ -35,6 +35,7 @@ public static class CodexTrayDefaults
     public const string GitHubOwner = "SnowyLake";
     public const string GitHubRepository = "CodexTray";
     public const string RepositoryUrl = "https://github.com/SnowyLake/CodexTray";
+    public const string OpenAiBillingUrl = "https://platform.openai.com/settings/organization/billing/overview";
     public const string GitHubLatestReleaseUrl = "https://api.github.com/repos/SnowyLake/CodexTray/releases/latest";
     public const long MaximumReleasePackageBytes = 100L * 1024 * 1024;
     public const int UpdateCheckTimeoutSeconds = 20;

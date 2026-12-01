@@ -1,4 +1,3 @@
-using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 
@@ -45,17 +44,6 @@ public sealed class ApiMonitorSettings
 
     public string UserId { get; set; } = string.Empty;
 
-    /// <summary>
-    /// User-entered USD amount for each usage cycle. Null means the OpenAI card shows usage only.
-    /// </summary>
-    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-    public decimal? MonthlyStartingCredit { get; set; }
-
-    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-    public int? UsageResetDay { get; set; }
-
-    internal int EffectiveUsageResetDay => Math.Clamp(UsageResetDay ?? 1, 1, 31);
-
     public ApiMonitorSettings Copy() => (ApiMonitorSettings)MemberwiseClone();
 
     public static bool TryParseBaseUrl(string? value, [System.Diagnostics.CodeAnalysis.NotNullWhen(true)] out Uri? uri)
@@ -63,21 +51,6 @@ public sealed class ApiMonitorSettings
         return Uri.TryCreate(value, UriKind.Absolute, out uri) && uri.UserInfo.Length == 0 &&
             (uri.Scheme == Uri.UriSchemeHttps || uri.Scheme == Uri.UriSchemeHttp &&
                 (uri.IdnHost == "localhost" || System.Net.IPAddress.TryParse(uri.IdnHost, out var address) && System.Net.IPAddress.IsLoopback(address)));
-    }
-
-    /// <summary>
-    /// Parses a non-negative USD starting credit. Empty or invalid text stays unset.
-    /// </summary>
-    public static decimal? ParseMonthlyStartingCredit(string? text)
-    {
-        if (string.IsNullOrWhiteSpace(text) ||
-            !decimal.TryParse(text.Trim(), NumberStyles.Number, CultureInfo.InvariantCulture, out decimal amount) ||
-            amount < 0)
-        {
-            return null;
-        }
-
-        return amount;
     }
 
     /// <summary>
@@ -96,25 +69,18 @@ public sealed class ApiMonitorSettings
             _ => DeepSeekProvider,
         };
         Name = string.IsNullOrWhiteSpace(Name) ? Provider : Name.Trim();
-        UsageResetDay = Provider == OpenAiProvider ? EffectiveUsageResetDay : null;
 
         if (Provider == CursorProvider)
         {
             BaseUrl = string.Empty;
             ApiKey = string.Empty;
             UserId = string.Empty;
-            MonthlyStartingCredit = null;
             return this;
         }
 
         BaseUrl = (BaseUrl ?? string.Empty).Trim().TrimEnd('/');
         ApiKey = (ApiKey ?? string.Empty).Trim();
         UserId = (UserId ?? string.Empty).Trim();
-        if (Provider != OpenAiProvider || MonthlyStartingCredit is < 0)
-        {
-            MonthlyStartingCredit = null;
-        }
-
         return this;
     }
 }
