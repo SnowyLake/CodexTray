@@ -30,7 +30,7 @@
 
 - **多平台订阅额度**: 在独立页面查看 Codex (Session / Weekly / Resets), Grok (Weekly 与产品使用占比), Gemini (Gemini 5 小时/周额度与 Claude & GPT 5 小时/周额度) 及 OpenCode (Session / Weekly / Monthly) 的剩余百分比, 重置时间与可用订阅档位.
 - **Token Cost 与趋势分析**: 按滚动周期与自然周期统计 token 总量, 估算费用, 缓存命中率, 模型占比, 30 天或自然月趋势图, 并支持查看本地 Session Logs 明细与平均输出速度.
-- **多厂商 API 余额监控**: 在 APIs 页自由添加, 命名, 排序或删除 OpenAI, DeepSeek, OpenRouter, Vercel AI Gateway 与 NewAPI 监控卡片.
+- **多厂商 API 余额与支出监控**: 在 APIs 页自由添加, 命名, 排序或删除 OpenAI, DeepSeek, OpenRouter, Vercel AI Gateway 与 NewAPI 监控卡片.
 - **独立刷新与故障隔离**: 各来源以及各页面的额度与 Token Cost 独立采集并立即更新, 互不阻塞. 失败项显示 `N/A`, 不沿用过期旧值.
 - **监控器插件集成**: 自动检测 LiteMonitor 与 TrafficMonitor 目录, 一键部署或同步插件配置.
 - **托盘常驻与个性化**: 支持浅色/深色/跟随系统主题, Windows 11 Mica 背景, 开机自启, 隐藏不使用的页面, 面板图钉固定与应用内自动检查更新.
@@ -96,7 +96,7 @@ Codex, Grok, Gemini 与 OpenCode 页面均提供按时段汇总的 token 用量,
 
 | 服务商 | 默认 Base URL | 所需凭据 | 展示指标 |
 | --- | --- | --- | --- |
-| OpenAI | `https://api.openai.com` | 组织 Admin key (普通项目 key 不可用) | `Used` 从最近一次月度重置日的 UTC 00:00 起累计. 每张卡片可设 1 到 31 日, 默认 1 日, 短月取当月最后一天. 可选填写每月起始额度 (USD), `Balance` 显示起始额度减去本周期的 `Used`, 超出时为负 |
+| OpenAI | `https://api.openai.com` | 组织 Admin key (普通项目 key 不可用) | `Used(month)` 显示组织从 UTC 自然月月初至今的累计支出 (USD). 点击 `View balance` 在默认浏览器打开 OpenAI 官方账单页, 选择对应组织即可查看余额 |
 | DeepSeek | `https://api.deepseek.com` | API key | 账户 CNY 余额 |
 | OpenRouter | `https://openrouter.ai` | Management Key (普通 API key 不适用) | 剩余与已用 credits |
 | Vercel | `https://ai-gateway.vercel.sh` | AI Gateway API key (普通账号 token 不适用) | 团队剩余 credits 与累计已用量 |

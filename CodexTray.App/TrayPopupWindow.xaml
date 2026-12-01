@@ -1826,6 +1826,13 @@
                                                                    Text="{Binding BalanceDisplay}"
                                                                    Foreground="{DynamicResource TextFillColorPrimaryBrush}"
                                                                    FontSize="13" />
+                                                        <TextBlock x:Name="OpenAiBillingEntry" Grid.Column="2"
+                                                                   Margin="8,0,0,0" FontSize="12"
+                                                                   Visibility="{Binding IsOpenAi, Converter={StaticResource BooleanToVisibilityConverter}}">
+                                                            <Hyperlink Command="{Binding DataContext.ViewOpenAiBalanceCommand, RelativeSource={RelativeSource AncestorType={x:Type ItemsControl}}}"
+                                                                       Foreground="{DynamicResource TextFillColorSecondaryBrush}"
+                                                                       ToolTip="Open the official OpenAI billing overview">View balance</Hyperlink>
+                                                        </TextBlock>
                                                         <StackPanel Grid.Column="2"
                                                                     Orientation="Horizontal"
                                                                     Visibility="{Binding HasSecondaryDisplay, Converter={StaticResource BooleanToVisibilityConverter}}">
@@ -1915,30 +1922,7 @@
                                                                    FontSize="12" />
                                                         <local:CredentialInput Text="{Binding ApiKey, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
                                                         <TextBlock Margin="0,6,0,0"
-                                                                   Text="Organization Admin key. A project API key cannot read monthly usage."
-                                                                   TextWrapping="Wrap"
-                                                                   Foreground="{DynamicResource TextFillColorSecondaryBrush}"
-                                                                   FontSize="11"
-                                                                   Visibility="{Binding IsOpenAi, Converter={StaticResource BooleanToVisibilityConverter}}" />
-                                                        <StackPanel Visibility="{Binding IsOpenAi, Converter={StaticResource BooleanToVisibilityConverter}}">
-                                                            <TextBlock Margin="0,10,0,5"
-                                                                       Text="Used reset day (1–31, UTC)"
-                                                                       Foreground="{DynamicResource TextFillColorSecondaryBrush}"
-                                                                       FontSize="12" />
-                                                            <local:NumericUpDown Minimum="1" Maximum="31" DefaultValue="1"
-                                                                                 AutomationProperties.Name="Used reset day"
-                                                                                 Value="{Binding UsageResetDayText, UpdateSourceTrigger=PropertyChanged}" />
-                                                        </StackPanel>
-                                                        <TextBlock Margin="0,10,0,5"
-                                                                   Text="Monthly starting credit (USD)"
-                                                                   Foreground="{DynamicResource TextFillColorSecondaryBrush}"
-                                                                   FontSize="12"
-                                                                   Visibility="{Binding IsOpenAi, Converter={StaticResource BooleanToVisibilityConverter}}" />
-                                                        <ui:TextBox Text="{Binding MonthlyStartingCredit, UpdateSourceTrigger=PropertyChanged}"
-                                                                 Style="{StaticResource SettingsTextBoxStyle}"
-                                                                 Visibility="{Binding IsOpenAi, Converter={StaticResource BooleanToVisibilityConverter}}" />
-                                                        <TextBlock Margin="0,6,0,0"
-                                                                   Text="Balance equals your starting credit minus Used for this cycle."
+                                                                   Text="Use an organization Admin key to read monthly spend."
                                                                    TextWrapping="Wrap"
                                                                    Foreground="{DynamicResource TextFillColorSecondaryBrush}"
                                                                    FontSize="11"

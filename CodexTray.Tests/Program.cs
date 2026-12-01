@@ -764,6 +764,13 @@ internal static class Program
                 System.Windows.Controls.Border apiMonitorCard = (System.Windows.Controls.Border)apiMonitorTemplate.FindName("ApiMonitorCard", apiMonitorPresenter);
                 AssertEqual(apiMonitorCard.ActualHeight, codexPrimaryCard.ActualHeight, "API monitor and quota large card heights");
                 AssertEqual(apiMonitorCard.Margin.Bottom, codexPrimaryCard.Margin.Bottom, "API monitor and Codex second card spacing");
+                var billingEntry = (System.Windows.Controls.TextBlock)apiMonitorTemplate.FindName("OpenAiBillingEntry", apiMonitorPresenter);
+                AssertEqual(System.Windows.Visibility.Collapsed, billingEntry.Visibility, "DeepSeek hides the OpenAI balance link");
+                viewModel.ApiMonitors[0].Provider = ApiMonitorSettings.OpenAiProvider;
+                content.UpdateLayout();
+                AssertEqual(System.Windows.Visibility.Visible, billingEntry.Visibility, "OpenAI shows the official balance link even before collecting spend");
+                AssertTrue(billingEntry.Inlines.FirstInline is System.Windows.Documents.Hyperlink link && link.IsEnabled && ReferenceEquals(link.Command, viewModel.ViewOpenAiBalanceCommand),
+                    "the card link binds to the popup's OpenAI billing command");
 
                 viewModel.UpdateStatus(
                     isRunning: true,
@@ -2100,8 +2107,6 @@ internal static class Program
                 {
                     Name = "Personal DeepSeek",
                     ApiKey = "deepseek-secret-token",
-                    MonthlyStartingCredit = 9m,
-                    UsageResetDay = 20,
                 },
                 new ApiMonitorSettings
                 {
@@ -2121,8 +2126,6 @@ internal static class Program
                     Provider = "openai",
                     BaseUrl = "https://api.openai.example/",
                     ApiKey = "sk-admin-test",
-                    MonthlyStartingCredit = 25.5m,
-                    UsageResetDay = 15,
                 },
                 new ApiMonitorSettings
                 {
@@ -2163,11 +2166,6 @@ internal static class Program
         AssertEqual("Personal DeepSeek", deepSeek.Name, "API monitor name");
         AssertEqual("https://api.openai.example", openAi.BaseUrl, "saved OpenAI base URL");
         AssertEqual("sk-admin-test", openAi.ApiKey, "saved OpenAI admin key");
-        AssertEqual(25.5m, openAi.MonthlyStartingCredit, "saved OpenAI monthly starting credit");
-        AssertEqual(15, openAi.UsageResetDay, "saved OpenAI reset day");
-        AssertEqual(null, deepSeek.UsageResetDay, "other providers drop the reset day");
-        AssertEqual(null, deepSeek.MonthlyStartingCredit, "non-OpenAI cards do not keep a starting credit");
-        AssertTrue(!json.Contains("\"MonthlyStartingCredit\": 9", StringComparison.Ordinal), "settings should drop a starting credit from non-OpenAI cards");
         AssertEqual("https://openrouter.example", openRouter.BaseUrl, "saved OpenRouter base URL");
         AssertEqual("openrouter-management-key", openRouter.ApiKey, "saved OpenRouter management key");
         AssertEqual("https://ai-gateway.example", vercel.BaseUrl, "saved Vercel base URL");
@@ -2180,18 +2178,25 @@ internal static class Program
             {
               "ApiMonitors": [
                 {
+                  "Id": "legacy-openai",
                   "Name": "Legacy OpenAI",
                   "Provider": "OpenAI",
-                  "ApiKey": "sk-admin-legacy"
+                  "BaseUrl": "https://api.openai.example",
+                  "ApiKey": "sk-admin-legacy",
+                  "UsageResetDay": 15,
+                  "MonthlyStartingCredit": 25.5
                 }
               ]
             }
             """);
         AppSettings legacy = store.Load();
         ApiMonitorSettings legacyOpenAi = legacy.ApiMonitors.Single();
-        AssertEqual(null, legacyOpenAi.MonthlyStartingCredit, "OpenAI card without a starting credit stays unset");
-        AssertEqual(1, legacyOpenAi.UsageResetDay, "existing OpenAI cards default to the first day of the month");
-        AssertEqual("sk-admin-legacy", legacyOpenAi.ApiKey, "legacy OpenAI card still loads");
+        AssertEqual("legacy-openai", legacyOpenAi.Id, "legacy OpenAI card keeps its ID");
+        AssertEqual("Legacy OpenAI", legacyOpenAi.Name, "legacy OpenAI card keeps its name");
+        AssertEqual("https://api.openai.example", legacyOpenAi.BaseUrl, "legacy OpenAI card keeps its base URL");
+        AssertEqual("sk-admin-legacy", legacyOpenAi.ApiKey, "legacy OpenAI card keeps its key");
+        string normalized = File.ReadAllText(store.SettingsPath);
+        AssertTrue(!normalized.Contains("UsageResetDay") && !normalized.Contains("MonthlyStartingCredit"), "normalization drops obsolete OpenAI billing settings");
         return Task.CompletedTask;
     }
 
@@ -2237,22 +2242,6 @@ internal static class Program
             BaseUrl = "https://api.openai.example/v1",
             ApiKey = "sk-admin-test",
         };
-        ApiMonitorSettings openAiCredit = new()
-        {
-            Id = "openai-credit",
-            Provider = ApiMonitorSettings.OpenAiProvider,
-            BaseUrl = "https://api.openai.example/v1",
-            ApiKey = "sk-admin-test",
-            MonthlyStartingCredit = 10m,
-        };
-        ApiMonitorSettings openAiOver = new()
-        {
-            Id = "openai-over",
-            Provider = ApiMonitorSettings.OpenAiProvider,
-            BaseUrl = "https://api.openai.example/v1",
-            ApiKey = "sk-admin-test",
-            MonthlyStartingCredit = 1m,
-        };
         ApiMonitorSettings openAiCurrency = new()
         {
             Id = "openai-currency",
@@ -2283,7 +2272,7 @@ internal static class Program
         AssertEqual("Enter an Admin API key", missingAdminKey.Error, "OpenAI missing admin key message");
 
         IReadOnlyList<ApiUsageResult> results = await collector.CollectAsync(
-            [deepSeek, newApi, openRouter, openRouterRoot, openAi, openAiCredit, openAiOver, openAiCurrency, vercel, vercelRoot]);
+            [deepSeek, newApi, openRouter, openRouterRoot, openAi, openAiCurrency, vercel, vercelRoot]);
 
         AssertEqual("¥110.00", results[0].BalanceDisplay, "DeepSeek CNY balance");
         AssertEqual("$10.00", results[1].BalanceDisplay, "NewAPI remaining USD quota");
@@ -2291,34 +2280,43 @@ internal static class Program
         AssertEqual("$74.75", results[2].BalanceDisplay, "OpenRouter remaining credits");
         AssertEqual("$25.75", results[2].UsedDisplay, "OpenRouter used credits");
         AssertEqual("$74.75", results[3].BalanceDisplay, "OpenRouter root base URL credits");
-        AssertEqual("$3.35", results[4].BalanceDisplay, "OpenAI UTC month usage");
-        AssertEqual(string.Empty, results[4].UsedDisplay, "OpenAI without a starting credit shows usage only");
-        AssertEqual("$6.65", results[5].BalanceDisplay, "OpenAI balance is starting credit minus monthly usage");
-        AssertEqual("$3.35", results[5].UsedDisplay, "OpenAI used stays the monthly spend");
-        AssertEqual("-$2.35", results[6].BalanceDisplay, "OpenAI balance stays negative when usage exceeds the starting credit");
-        AssertEqual("$3.35", results[6].UsedDisplay, "OpenAI overage still reports monthly usage");
-        AssertEqual(false, results[7].Available, "non-USD OpenAI costs are unavailable");
-        AssertEqual("N/A", results[7].BalanceDisplay, "non-USD OpenAI cost display");
-        AssertEqual("$95.50", results[8].BalanceDisplay, "Vercel remaining credits");
-        AssertEqual("$4.50", results[8].UsedDisplay, "Vercel used credits");
-        AssertEqual("$95.50", results[9].BalanceDisplay, "Vercel root base URL credits");
-        foreach ((string instant, int resetDay, string start) in new[]
+        AssertEqual("$3.35", results[4].BalanceDisplay, "OpenAI UTC month-to-date spend across both pages");
+        AssertEqual(string.Empty, results[4].UsedDisplay, "OpenAI returns only the monthly spend");
+        AssertEqual(false, results[5].Available, "non-USD OpenAI costs are unavailable");
+        AssertEqual("N/A", results[5].BalanceDisplay, "non-USD OpenAI cost display");
+        AssertEqual("$95.50", results[6].BalanceDisplay, "Vercel remaining credits");
+        AssertEqual("$4.50", results[6].UsedDisplay, "Vercel used credits");
+        AssertEqual("$95.50", results[7].BalanceDisplay, "Vercel root base URL credits");
+        foreach ((string instant, string start) in new[]
         {
-            ("2027-01-15T07:59:59+08:00", 15, "2026-12-15T00:00:00Z"),
-            ("2027-01-15T08:00:00+08:00", 15, "2027-01-15T00:00:00Z"),
-            ("2027-02-28T00:00:00Z", 31, "2027-02-28T00:00:00Z"),
-            ("2028-03-30T23:59:59Z", 31, "2028-02-29T00:00:00Z"),
-            ("2028-03-30T20:00:00-04:00", 31, "2028-03-31T00:00:00Z"),
+            ("2028-03-01T07:59:59+08:00", "2028-02-01T00:00:00Z"),
+            ("2028-02-29T20:00:00-04:00", "2028-03-01T00:00:00Z"),
         })
         {
             DateTimeOffset now = DateTimeOffset.Parse(instant, CultureInfo.InvariantCulture);
             DateTimeOffset expectedStart = DateTimeOffset.Parse(start, CultureInfo.InvariantCulture);
-            using HttpClient cycleClient = new(new ApiUsageHttpMessageHandler(expectedStart, now));
-            openAiCredit.UsageResetDay = resetDay;
-            ApiUsageResult cycle = (await new ApiUsageCollector(cycleClient, () => now).CollectAsync([openAiCredit])).Single();
-            AssertEqual("$3.35", cycle.UsedDisplay, $"UTC cycle usage since {start} at {instant}");
-            AssertEqual("$6.65", cycle.BalanceDisplay, "starting credit covers the same cycle as Used");
+            using HttpClient monthClient = new(new ApiUsageHttpMessageHandler(expectedStart, now));
+            ApiUsageResult month = (await new ApiUsageCollector(monthClient, () => now).CollectAsync([openAi])).Single();
+            AssertEqual("$3.35", month.BalanceDisplay, $"UTC month-to-date spend since {start} at {instant}");
         }
+
+        var missingAmount = new { amount = new { value = (decimal?)null, currency = "usd" } };
+        long bucketStart = new DateTimeOffset(ApiUsageHttpMessageHandler.OpenAiNow.UtcDateTime.Date).ToUnixTimeSeconds();
+        var bucket = new { start_time = bucketStart, results = new[] { missingAmount } };
+        foreach ((string finalPage, string error) in new[]
+        {
+            (JsonSerializer.Serialize(new { data = new[] { bucket }, has_more = false }), "Cost data is missing"),
+            ("""{"data":[],"next_page":"unread"}""", "Cost data is incomplete"),
+            ("""{"data":[],"has_more":false,"next_page":"unread"}""", "Cost data is incomplete"),
+            ("""{"data":[],"has_more":true}""", "Cost data is incomplete"),
+        })
+        {
+            using HttpClient partialClient = new(new ApiUsageHttpMessageHandler(finalCostsPage: finalPage));
+            ApiUsageResult partial = (await new ApiUsageCollector(partialClient, () => ApiUsageHttpMessageHandler.OpenAiNow).CollectAsync([openAi])).Single();
+            AssertEqual(error, partial.Error, "an incomplete month reports a cost error");
+            AssertEqual("N/A", partial.BalanceDisplay, "an incomplete month never shows the first page subtotal");
+        }
+
         CultureInfo previousCulture = CultureInfo.CurrentCulture;
         try
         {
@@ -3840,7 +3838,6 @@ internal static class Program
         AssertEqual(ApiMonitorSettings.OpenAiProvider, first.Provider, "new API card defaults to OpenAI");
         AssertEqual(ApiMonitorSettings.OpenAiProvider, first.Name, "new API card name defaults to OpenAI");
         AssertEqual("https://api.openai.com", first.BaseUrl, "new API card uses the OpenAI base URL");
-        AssertEqual(string.Empty, first.MonthlyStartingCredit, "new API card has no starting credit");
 
         AssertTrue(!viewModel.MoveApiMonitorUpCommand.CanExecute(first), "first API monitor should not move up");
         AssertTrue(viewModel.MoveApiMonitorDownCommand.CanExecute(first), "first API monitor should move down");
@@ -3908,14 +3905,8 @@ internal static class Program
         AssertEqual("N/A", viewModel.BalanceDisplay, "provider switch should clear balance");
         AssertEqual("N/A", viewModel.UsedDisplay, "provider switch should clear used display");
         AssertEqual("Waiting for refresh", viewModel.StatusText, "provider switch should clear status");
-        AssertEqual("Used:", viewModel.PrimaryDisplayLabel, "OpenAI primary display label");
+        AssertEqual("Used(month):", viewModel.PrimaryDisplayLabel, "OpenAI primary display label");
         AssertEqual("Admin API key", viewModel.CredentialLabel, "OpenAI credential label");
-        viewModel.ToggleEditingCommand.Execute(null);
-        viewModel.UsageResetDayText = "32";
-        AssertTrue(!viewModel.ToggleEditingCommand.CanExecute(null), "invalid reset day prevents saving");
-        viewModel.UsageResetDayText = "15";
-        viewModel.ToggleEditingCommand.Execute(null);
-        AssertTrue(!viewModel.IsEditing && viewModel.ToSettings().UsageResetDay == 15, "saving applies the card's reset day");
         AssertTrue(viewModel.IsOpenAi && !viewModel.HasSecondaryDisplay, "OpenAI shows monthly usage only");
         viewModel.Update(new ApiUsageResult(
             viewModel.Id,
@@ -3936,35 +3927,9 @@ internal static class Program
             Provider: ApiMonitorSettings.OpenAiProvider));
         AssertTrue(!viewModel.HasSecondaryDisplay, "OpenAI usage display stays on one value");
         AssertEqual("$3.35", viewModel.BalanceDisplay, "current OpenAI result should update month usage");
-        viewModel.MonthlyStartingCredit = "10";
-        AssertEqual("Balance:", viewModel.PrimaryDisplayLabel, "OpenAI balance label uses the entered starting credit");
-        AssertTrue(viewModel.HasSecondaryDisplay, "OpenAI shows used beside the entered balance");
-        viewModel.Update(new ApiUsageResult(
-            viewModel.Id,
-            true,
-            "$6.65",
-            "$3.35",
-            string.Empty,
-            DateTimeOffset.UtcNow,
-            Provider: ApiMonitorSettings.OpenAiProvider));
-        AssertEqual("$6.65", viewModel.BalanceDisplay, "OpenAI balance display");
-        AssertEqual("$3.35", viewModel.UsedDisplay, "OpenAI used display");
-        viewModel.MonthlyStartingCredit = "";
-        AssertEqual("Used:", viewModel.PrimaryDisplayLabel, "clearing the starting credit returns to usage only");
-        AssertTrue(!viewModel.HasSecondaryDisplay, "clearing the starting credit hides the second value");
-        viewModel.MonthlyStartingCredit = "-3";
-        AssertEqual(null, viewModel.ToSettings().MonthlyStartingCredit, "a negative starting credit is not stored");
-        AssertTrue(!viewModel.HasSecondaryDisplay, "a negative starting credit does not invent a balance");
-        viewModel.MonthlyStartingCredit = "10.50";
-        AssertEqual(10.50m, viewModel.ToSettings().MonthlyStartingCredit, "starting credit persists as USD");
-        viewModel.MonthlyStartingCredit = "";
+        AssertEqual($"Used(month): {viewModel.BalanceState.Tooltip}", viewModel.StatusTooltip, "OpenAI tooltip describes just the monthly spend");
         viewModel.Provider = ApiMonitorSettings.VercelProvider;
         AssertEqual("https://ai-gateway.vercel.sh", viewModel.BaseUrl, "Vercel default base URL");
-        viewModel.ToggleEditingCommand.Execute(null);
-        viewModel.ToggleEditingCommand.Execute(null);
-        viewModel.Provider = ApiMonitorSettings.OpenAiProvider;
-        AssertEqual("1", viewModel.UsageResetDayText, "returning to OpenAI after saving another provider starts with the default day");
-        viewModel.Provider = ApiMonitorSettings.VercelProvider;
         AssertTrue(!viewModel.HasSecondaryDisplay, "Vercel waiting secondary display");
         viewModel.Update(new ApiUsageResult(viewModel.Id, true, "$95.50", "$4.50", string.Empty, DateTimeOffset.UtcNow));
         AssertTrue(viewModel.HasSecondaryDisplay, "Vercel secondary display");
@@ -5828,7 +5793,7 @@ internal sealed class FakeHttpMessageHandler : HttpMessageHandler
     }
 }
 
-internal sealed class ApiUsageHttpMessageHandler(DateTimeOffset? expectedStart = null, DateTimeOffset? expectedNow = null) : HttpMessageHandler
+internal sealed class ApiUsageHttpMessageHandler(DateTimeOffset? expectedStart = null, DateTimeOffset? expectedNow = null, string? finalCostsPage = null) : HttpMessageHandler
 {
     /// <summary>
     /// Fixed UTC instant used by the OpenAI costs fixture.
@@ -5890,7 +5855,7 @@ internal sealed class ApiUsageHttpMessageHandler(DateTimeOffset? expectedStart =
     }
 
     /// <summary>
-    /// Returns two OpenAI cost pages and checks the expected UTC cycle bounds.
+    /// Returns two OpenAI cost pages and checks the expected UTC month-to-date bounds.
     /// </summary>
     private string OpenAiCostsBody(HttpRequestMessage request, string token)
     {
@@ -5921,7 +5886,7 @@ internal sealed class ApiUsageHttpMessageHandler(DateTimeOffset? expectedStart =
         if (query.GetValueOrDefault("page") == "cost-page-2")
         {
             long earlier = Math.Min(todayStart, monthStart + (9 * 86_400));
-            return "{\"object\":\"page\",\"has_more\":false,\"next_page\":null,\"data\":[" +
+            return finalCostsPage ?? "{\"object\":\"page\",\"has_more\":false,\"next_page\":null,\"data\":[" +
                 "{\"start_time\":0,\"results\":[{\"amount\":{\"value\":99,\"currency\":\"usd\"}}]}," +
                 "{\"start_time\":" + earlier.ToString(CultureInfo.InvariantCulture) + ",\"results\":[{\"amount\":{\"value\":2.00,\"currency\":\"usd\"}}]}," +
                 "{\"start_time\":" + todayStart.ToString(CultureInfo.InvariantCulture) + ",\"results\":[{\"amount\":{\"value\":\"0.25\",\"currency\":\"USD\"}}]}" +

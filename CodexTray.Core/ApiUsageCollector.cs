@@ -118,7 +118,7 @@ public sealed class ApiUsageCollector
     private async Task<ApiUsageResult> CollectOneAsync(ApiMonitorSettings monitor, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        DateTimeOffset now = DateTimeOffset.Now;
+        DateTimeOffset now = m_Clock();
         if (monitor.ApiKey.Length == 0)
         {
             return Unavailable(monitor.Id, monitor.Provider == ApiMonitorSettings.OpenAiProvider ? "Enter an Admin API key" : "Enter an API key", now);
@@ -183,22 +183,13 @@ public sealed class ApiUsageCollector
     }
 
     /// <summary>
-    /// Queries OpenAI organization costs since the most recent monthly reset at UTC midnight.
+    /// Queries OpenAI organization costs for the current UTC calendar month to date.
     /// </summary>
     private async Task<ApiUsageResult> CollectOpenAiAsync(ApiMonitorSettings monitor, DateTimeOffset now, CancellationToken cancellationToken)
     {
-        DateTimeOffset today = m_Clock().UtcDateTime.Date;
-        int resetDay = monitor.EffectiveUsageResetDay;
-        DateTimeOffset ResetInMonth(DateTimeOffset month) => new(month.Year, month.Month, Math.Min(resetDay, DateTime.DaysInMonth(month.Year, month.Month)), 0, 0, 0, TimeSpan.Zero);
-
-        DateTimeOffset cycleStart = ResetInMonth(today);
-        if (today < cycleStart)
-        {
-            cycleStart = ResetInMonth(today.AddMonths(-1));
-        }
-        long monthStart = cycleStart.ToUnixTimeSeconds();
+        DateTimeOffset today = now.UtcDateTime.Date;
+        long monthStart = today.AddDays(1 - today.Day).ToUnixTimeSeconds();
         long rangeEnd = today.AddDays(1).ToUnixTimeSeconds();
-        int limit = (today - cycleStart).Days + 1;
         if (!TryBuildUri(monitor.BaseUrl, "/v1/organization/costs", out Uri? uri))
         {
             return Unavailable(monitor.Id, ApiMonitorSettings.BaseUrlRequirement, now);
@@ -210,7 +201,7 @@ public sealed class ApiUsageCollector
         {
             for (int pageIndex = 0; pageIndex < 7; pageIndex++)
             {
-                using HttpRequestMessage request = new(HttpMethod.Get, BuildOpenAiCostsUri(uri!, monthStart, rangeEnd, limit, page));
+                using HttpRequestMessage request = new(HttpMethod.Get, BuildOpenAiCostsUri(uri!, monthStart, rangeEnd, today.Day, page));
                 request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", monitor.ApiKey);
                 request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
                 using HttpResponseMessage response = await UsageHttp.SendAsync(ClientFor(uri!), request, cancellationToken).ConfigureAwait(false);
@@ -221,22 +212,26 @@ public sealed class ApiUsageCollector
                 }
 
                 using JsonDocument document = JsonDocument.Parse(body);
-                if (!TryAddOpenAiCosts(document.RootElement, monthStart, rangeEnd, ref monthCost, out string? nextPage, out bool hasMore))
+                JsonElement root = document.RootElement;
+                if (!TryAddOpenAiCosts(root, monthStart, rangeEnd, ref monthCost))
                 {
                     return Unavailable(monitor.Id, "Cost data is missing", now);
                 }
 
-                if (!hasMore)
-                {
-                    return OpenAiUsageResult(monitor, monthCost, now);
-                }
-
-                if (string.IsNullOrEmpty(nextPage))
+                if (!root.TryGetProperty("has_more", out JsonElement hasMore))
                 {
                     break;
                 }
+                page = root.TryGetProperty("next_page", out JsonElement nextPage) ? nextPage.GetString() : null;
+                if (hasMore.ValueKind == JsonValueKind.False && string.IsNullOrEmpty(page))
+                {
+                    return new ApiUsageResult(monitor.Id, true, FormatUsd(monthCost), string.Empty, string.Empty, now);
+                }
 
-                page = nextPage;
+                if (hasMore.ValueKind != JsonValueKind.True || string.IsNullOrWhiteSpace(page))
+                {
+                    break;
+                }
             }
 
             return Unavailable(monitor.Id, "Cost data is incomplete", now);
@@ -252,32 +247,10 @@ public sealed class ApiUsageCollector
     }
 
     /// <summary>
-    /// Builds the OpenAI card values. A starting credit produces Balance and Used; otherwise only Used is shown.
+    /// Adds USD costs from one page. An unreadable amount or a non-USD currency invalidates the total.
     /// </summary>
-    private static ApiUsageResult OpenAiUsageResult(ApiMonitorSettings monitor, decimal monthCost, DateTimeOffset now)
+    private static bool TryAddOpenAiCosts(JsonElement root, long monthStart, long rangeEnd, ref decimal monthCost)
     {
-        string used = FormatUsd(monthCost);
-        if (monitor.MonthlyStartingCredit is not decimal starting || starting < 0)
-        {
-            return new ApiUsageResult(monitor.Id, true, used, string.Empty, string.Empty, now);
-        }
-
-        return new ApiUsageResult(monitor.Id, true, FormatUsd(starting - monthCost), used, string.Empty, now);
-    }
-
-    /// <summary>
-    /// Adds USD costs from one organization costs page. Non-USD amounts fail the page.
-    /// </summary>
-    private static bool TryAddOpenAiCosts(
-        JsonElement root,
-        long monthStart,
-        long rangeEnd,
-        ref decimal monthCost,
-        out string? nextPage,
-        out bool hasMore)
-    {
-        nextPage = null;
-        hasMore = false;
         if (!root.TryGetProperty("data", out JsonElement data) || data.ValueKind != JsonValueKind.Array)
         {
             return false;
@@ -301,12 +274,11 @@ public sealed class ApiUsageCollector
                 return false;
             }
 
-            decimal bucketCost = 0;
             foreach (JsonElement result in results.EnumerateArray())
             {
-                if (!result.TryGetProperty("amount", out JsonElement amount) || amount.ValueKind != JsonValueKind.Object)
+                if (!result.TryGetProperty("amount", out JsonElement amount) || amount.ValueKind != JsonValueKind.Object || !TryGetDecimal(amount, "value", out decimal value))
                 {
-                    continue;
+                    return false;
                 }
 
                 string currency = amount.TryGetProperty("currency", out JsonElement currencyElement) && currencyElement.ValueKind == JsonValueKind.String
@@ -317,19 +289,8 @@ public sealed class ApiUsageCollector
                     return false;
                 }
 
-                if (TryGetDecimal(amount, "value", out decimal value))
-                {
-                    bucketCost += value;
-                }
+                monthCost += value;
             }
-
-            monthCost += bucketCost;
-        }
-
-        hasMore = root.TryGetProperty("has_more", out JsonElement hasMoreElement) && hasMoreElement.ValueKind == JsonValueKind.True;
-        if (root.TryGetProperty("next_page", out JsonElement nextPageElement) && nextPageElement.ValueKind == JsonValueKind.String)
-        {
-            nextPage = nextPageElement.GetString();
         }
 
         return true;
