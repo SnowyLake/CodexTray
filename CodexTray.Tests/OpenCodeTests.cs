@@ -707,8 +707,7 @@ internal static class OpenCodeTests
         Check(viewModel.OpenCodeWeeklyQuota.Title == "Weekly", "OpenCode weekly quota title");
         Check(viewModel.OpenCodeMonthlyQuota.Title == "Monthly", "OpenCode monthly quota title");
         Check(ReferenceEquals(viewModel.OpenCodeQuotaPager.FirstQuota, viewModel.OpenCodeSessionQuota) &&
-              ReferenceEquals(viewModel.OpenCodeQuotaPager.SecondQuota, viewModel.OpenCodeWeeklyQuota) &&
-              viewModel.OpenCodeQuotaPager.ThirdQuota == null, "OpenCode large card pager holds Session and Weekly");
+              ReferenceEquals(viewModel.OpenCodeQuotaPager.SecondQuota, viewModel.OpenCodeWeeklyQuota), "OpenCode large card pager holds Session and Weekly");
 
         viewModel.UpdateOpenCodeDashboard(new OpenCodeUsageDashboard
         {

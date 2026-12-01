@@ -182,8 +182,6 @@ internal sealed partial class TrayPopupViewModel : ObservableObject
 
     public QuotaViewModel GeminiWeeklyQuota { get; } = new("Weekly");
 
-    public QuotaViewModel GeminiArgonWeeklyQuota { get; } = new("Argon Weekly", isVisible: false);
-
     public QuotaPagerViewModel GeminiQuotaPager { get; }
 
     public QuotaViewModel GeminiPartnerSessionQuota { get; } = new("Claude & GPT Session", tooltipTitle: "Session");
@@ -499,6 +497,9 @@ internal sealed partial class TrayPopupViewModel : ObservableObject
     public partial Media.Brush GeminiPlanBadgeBrush { get; private set; } = s_PlanBadgeInactiveBrush;
 
     [ObservableProperty]
+    public partial string? GeminiPlanTooltip { get; private set; }
+
+    [ObservableProperty]
     public partial string GeminiUpdatedAtDisplay { get; private set; } = "Waiting for first refresh";
 
     [ObservableProperty]
@@ -570,7 +571,7 @@ internal sealed partial class TrayPopupViewModel : ObservableObject
     {
         m_Settings = settings;
         CodexQuotaPager = new QuotaPagerViewModel(CodexSessionQuota, CodexWeeklyQuota);
-        GeminiQuotaPager = new QuotaPagerViewModel(GeminiSessionQuota, GeminiWeeklyQuota, GeminiArgonWeeklyQuota);
+        GeminiQuotaPager = new QuotaPagerViewModel(GeminiSessionQuota, GeminiWeeklyQuota);
         GeminiPartnerQuotaPager = new QuotaPagerViewModel(GeminiPartnerSessionQuota, GeminiPartnerWeeklyQuota);
         OpenCodeQuotaPager = new QuotaPagerViewModel(OpenCodeSessionQuota, OpenCodeWeeklyQuota);
         CodexTokenCost = new TokenCostDashboardViewModel(showSpeed: true);
@@ -997,57 +998,9 @@ internal sealed partial class TrayPopupViewModel : ObservableObject
         GeminiUsageSnapshot snapshot = dashboard.Snapshot;
         DateTimeOffset updatedAt = snapshot.UpdatedAt == DateTimeOffset.MinValue ? DateTimeOffset.Now : snapshot.UpdatedAt;
         GeminiUsageState.Update(snapshot.IsAvailable, updatedAt, dashboard.StatusMessage);
-        if (snapshot.IsAvailable)
-        {
-            string normalizedPlan = FormatGeminiPlan(snapshot.SubscriptionTier);
-            GeminiPlanDisplay = normalizedPlan;
-            GeminiPlanBadgeBrush = normalizedPlan == "UNKNOWN" ? s_PlanBadgeInactiveBrush : s_PlanBadgeActiveBrush;
-            ApplyGeminiWindow(GeminiSessionQuota, snapshot.GeminiFiveHour, updatedAt);
-            ApplyGeminiWindow(GeminiWeeklyQuota, snapshot.GeminiWeekly, updatedAt);
-            if (snapshot.ArgonWeekly != null)
-            {
-                ApplyGeminiWindow(GeminiArgonWeeklyQuota, snapshot.ArgonWeekly, updatedAt);
-            }
-            else
-            {
-                GeminiArgonWeeklyQuota.Hide();
-            }
-
-            if (snapshot.PartnerFiveHour != null)
-            {
-                ApplyGeminiWindow(GeminiPartnerSessionQuota, snapshot.PartnerFiveHour, updatedAt);
-            }
-            else
-            {
-                GeminiPartnerSessionQuota.UpdateUnavailable("N/A");
-            }
-
-            if (snapshot.PartnerWeekly != null)
-            {
-                ApplyGeminiWindow(GeminiPartnerWeeklyQuota, snapshot.PartnerWeekly, updatedAt);
-            }
-            else if (snapshot.PartnerFiveHour != null)
-            {
-                GeminiPartnerWeeklyQuota.Hide();
-            }
-            else
-            {
-                GeminiPartnerWeeklyQuota.UpdateUnavailable("N/A");
-            }
-        }
-        else
-        {
-            GeminiPlanDisplay = "UNKNOWN";
-            GeminiPlanBadgeBrush = s_PlanBadgeInactiveBrush;
-            GeminiSessionQuota.UpdateUnavailable("N/A");
-            GeminiWeeklyQuota.UpdateUnavailable("N/A");
-            GeminiArgonWeeklyQuota.Hide();
-            GeminiPartnerSessionQuota.UpdateUnavailable("N/A");
-            GeminiPartnerWeeklyQuota.UpdateUnavailable("N/A");
-        }
-
-        GeminiQuotaPager.EnsureValidSelection();
-        GeminiPartnerQuotaPager.EnsureValidSelection();
+        ApplyGeminiPlanBadge(snapshot);
+        ApplyCard(GeminiQuotaPager, snapshot.GeminiFiveHour, snapshot.GeminiWeekly);
+        ApplyCard(GeminiPartnerQuotaPager, snapshot.PartnerFiveHour, snapshot.PartnerWeekly);
 
         if (tokenCost != null)
         {
@@ -1056,6 +1009,21 @@ internal sealed partial class TrayPopupViewModel : ObservableObject
         else
         {
             UpdateGeminiStatus();
+        }
+
+        void ApplyCard(QuotaPagerViewModel pager, UsageLimit? session, UsageLimit? weekly)
+        {
+            if (snapshot.IsAvailable && (session != null || weekly != null))
+            {
+                ApplyGeminiWindow(pager.FirstQuota, session, updatedAt);
+                ApplyGeminiWindow(pager.SecondQuota, weekly, updatedAt);
+            }
+            else
+            {
+                pager.FirstQuota.UpdateUnavailable("N/A");
+                pager.SecondQuota.UpdateUnavailable("N/A");
+            }
+            pager.EnsureValidSelection();
         }
     }
 
@@ -1098,32 +1066,12 @@ internal sealed partial class TrayPopupViewModel : ObservableObject
     /// </summary>
     private static string FormatGeminiFailureStatus(GeminiUsageDashboard dashboard, bool tokenCostAvailable)
     {
-        string? primary = dashboard.FailureKind switch
-        {
-            GeminiUsageFailureKind.OwnerRefreshRequired => dashboard.CredentialOwner switch
-            {
-                GeminiCredentialOwner.AntigravityCli => "Open Antigravity CLI",
-                GeminiCredentialOwner.AntigravityAcp => "Open Antigravity ACP",
-                GeminiCredentialOwner.GeminiCli => "Open Gemini CLI",
-                GeminiCredentialOwner.AntigravityIde => "Open Antigravity IDE",
-                _ => "Renew Gemini login",
-            },
-            GeminiUsageFailureKind.LoginRequired => "Sign in to Gemini",
-            GeminiUsageFailureKind.AccessDenied => "Gemini access denied",
-            GeminiUsageFailureKind.CredentialChanged => "Login changed",
-            GeminiUsageFailureKind.RateLimited => "Usage rate limited",
-            GeminiUsageFailureKind.Timeout => "Usage timed out",
-            GeminiUsageFailureKind.Network => "Usage offline",
-            GeminiUsageFailureKind.ServiceUnavailable => "Usage service error",
-            GeminiUsageFailureKind.LocalDataError => "Local login unreadable",
-            _ => null,
-        };
-        if (primary == null)
+        if (dashboard.Snapshot.UpdatedAt == DateTimeOffset.MinValue || string.IsNullOrEmpty(dashboard.StatusMessage))
         {
             return tokenCostAvailable ? "Token Cost updated, Usage N/A" : "Update error";
         }
 
-        return tokenCostAvailable ? $"{primary} · Cost updated" : primary;
+        return tokenCostAvailable ? $"{dashboard.StatusMessage} · Cost updated" : dashboard.StatusMessage;
     }
 
     /// <summary>
@@ -1133,20 +1081,22 @@ internal sealed partial class TrayPopupViewModel : ObservableObject
     {
         if (limit == null || limit.WindowMinutes <= 0)
         {
-            target.UpdateUnavailable("N/A");
+            target.Hide();
             return;
         }
 
         target.Update(limit, GeminiUsageCollector.FormatResetLabel(limit, m_Settings.UseAbsoluteResetTime, now));
     }
 
-    /// <summary>
-    /// Formats a normalized Gemini subscription badge display string.
-    /// </summary>
-    private static string FormatGeminiPlan(string? subscriptionTier)
+    private void ApplyGeminiPlanBadge(GeminiUsageSnapshot snapshot)
     {
-        string normalized = GeminiUsageCollector.NormalizeSubscriptionTier(subscriptionTier);
-        return normalized.Length == 0 ? "UNKNOWN" : normalized;
+        const string prefix = "Google AI ";
+        GeminiSubscriptionTier? tier = snapshot.IsAvailable ? snapshot.SubscriptionTier : null;
+        string name = tier?.Name.Trim() ?? string.Empty;
+        string label = name.StartsWith(prefix, StringComparison.OrdinalIgnoreCase) ? name[prefix.Length..].Trim() : name;
+        GeminiPlanDisplay = label.Length == 0 ? "UNKNOWN" : label.ToUpperInvariant();
+        GeminiPlanBadgeBrush = GeminiPlanDisplay == "UNKNOWN" ? s_PlanBadgeInactiveBrush : s_PlanBadgeActiveBrush;
+        GeminiPlanTooltip = tier == null || GeminiPlanDisplay == "UNKNOWN" ? null : FormattableString.Invariant($"{name}\nLast verified {tier.CheckedAt.ToLocalTime():yyyy-MM-dd HH:mm:ss}");
     }
 
     /// <summary>
@@ -2645,7 +2595,7 @@ internal sealed partial class TrayPopupViewModel : ObservableObject
     internal sealed record GrokProductUsageItemViewModel(string Name, string PercentText, double UsedPercent, Media.Brush Brush);
 
     /// <summary>
-    /// Selects between up to three quota pages displayed by one quota card.
+    /// Selects the visible window of a two-page quota card.
     /// </summary>
     internal sealed partial class QuotaPagerViewModel : ObservableObject
     {
@@ -2657,54 +2607,26 @@ internal sealed partial class TrayPopupViewModel : ObservableObject
 
         public QuotaViewModel SecondQuota { get; }
 
-        public QuotaViewModel? ThirdQuota { get; }
-
         public Media.Brush SelectedBrush { get; } = s_GreenBrush;
 
-        public bool HasThirdPage => ThirdQuota?.IsVisible == true;
-
-        public bool HasMultiplePages => VisibleQuotaIndices().Count > 1;
+        public bool HasMultiplePages => FirstQuota.IsVisible && SecondQuota.IsVisible;
 
         public bool IsFirstSelected => CurrentIndex == 0;
 
         public bool IsSecondSelected => CurrentIndex == 1;
 
-        public bool IsThirdSelected => CurrentIndex == 2;
-
         public bool IsFirstVisible => CurrentIndex == 0 && FirstQuota.IsVisible;
 
         public bool IsSecondVisible => CurrentIndex == 1 && SecondQuota.IsVisible;
 
-        public bool IsThirdVisible => CurrentIndex == 2 && ThirdQuota?.IsVisible == true;
+        private int CurrentIndex => SecondQuota.IsVisible && (!FirstQuota.IsVisible || m_SelectedIndex == 1) ? 1 : 0;
 
-        private int CurrentIndex
-        {
-            get
-            {
-                List<int> visible = VisibleQuotaIndices();
-                if (visible.Count == 0)
-                {
-                    return 0;
-                }
-
-                return visible.Contains(m_SelectedIndex) ? m_SelectedIndex : visible[0];
-            }
-        }
-
-        /// <summary>
-        /// Creates a pager for two or three quota models.
-        /// </summary>
-        public QuotaPagerViewModel(QuotaViewModel firstQuota, QuotaViewModel secondQuota, QuotaViewModel? thirdQuota = null)
+        public QuotaPagerViewModel(QuotaViewModel firstQuota, QuotaViewModel secondQuota)
         {
             FirstQuota = firstQuota;
             SecondQuota = secondQuota;
-            ThirdQuota = thirdQuota;
             FirstQuota.PropertyChanged += OnQuotaPropertyChanged;
             SecondQuota.PropertyChanged += OnQuotaPropertyChanged;
-            if (ThirdQuota != null)
-            {
-                ThirdQuota.PropertyChanged += OnQuotaPropertyChanged;
-            }
         }
 
         /// <summary>
@@ -2718,18 +2640,12 @@ internal sealed partial class TrayPopupViewModel : ObservableObject
                 return;
             }
 
-            int targetIndex = ReferenceEquals(quota, FirstQuota)
-                ? 0
-                : ReferenceEquals(quota, SecondQuota)
-                    ? 1
-                    : ReferenceEquals(quota, ThirdQuota)
-                        ? 2
-                        : -1;
-            if (targetIndex < 0)
+            if (!ReferenceEquals(quota, FirstQuota) && !ReferenceEquals(quota, SecondQuota))
             {
                 return;
             }
 
+            int targetIndex = ReferenceEquals(quota, SecondQuota) ? 1 : 0;
             SetSelectedIndex(targetIndex, targetIndex.CompareTo(CurrentIndex));
         }
 
@@ -2738,21 +2654,10 @@ internal sealed partial class TrayPopupViewModel : ObservableObject
         /// </summary>
         public void SelectAdjacent(int delta)
         {
-            List<int> visible = VisibleQuotaIndices();
-            if (visible.Count <= 1 || delta == 0)
+            if (HasMultiplePages && delta != 0)
             {
-                return;
+                SetSelectedIndex(1 - CurrentIndex, Math.Sign(delta));
             }
-
-            int currentPosition = visible.IndexOf(CurrentIndex);
-            if (currentPosition < 0)
-            {
-                currentPosition = 0;
-            }
-
-            int step = delta > 0 ? 1 : -1;
-            int nextPosition = (currentPosition + step + visible.Count) % visible.Count;
-            SetSelectedIndex(visible[nextPosition], step);
         }
 
         /// <summary>
@@ -2760,10 +2665,9 @@ internal sealed partial class TrayPopupViewModel : ObservableObject
         /// </summary>
         public void EnsureValidSelection()
         {
-            List<int> visible = VisibleQuotaIndices();
-            if (visible.Count > 0 && !visible.Contains(m_SelectedIndex))
+            if (FirstQuota.IsVisible || SecondQuota.IsVisible)
             {
-                m_SelectedIndex = visible[0];
+                m_SelectedIndex = CurrentIndex;
             }
 
             NotifySelectionProperties();
@@ -2788,30 +2692,6 @@ internal sealed partial class TrayPopupViewModel : ObservableObject
         }
 
         /// <summary>
-        /// Returns ordered visible quota indices among the configured slots.
-        /// </summary>
-        private List<int> VisibleQuotaIndices()
-        {
-            List<int> indices = new(3);
-            if (FirstQuota.IsVisible)
-            {
-                indices.Add(0);
-            }
-
-            if (SecondQuota.IsVisible)
-            {
-                indices.Add(1);
-            }
-
-            if (ThirdQuota?.IsVisible == true)
-            {
-                indices.Add(2);
-            }
-
-            return indices;
-        }
-
-        /// <summary>
         /// Updates pager visibility when a quota page appears or disappears.
         /// </summary>
         private void OnQuotaPropertyChanged(object? sender, PropertyChangedEventArgs args)
@@ -2827,14 +2707,11 @@ internal sealed partial class TrayPopupViewModel : ObservableObject
         /// </summary>
         private void NotifySelectionProperties()
         {
-            OnPropertyChanged(nameof(HasThirdPage));
             OnPropertyChanged(nameof(HasMultiplePages));
             OnPropertyChanged(nameof(IsFirstSelected));
             OnPropertyChanged(nameof(IsSecondSelected));
-            OnPropertyChanged(nameof(IsThirdSelected));
             OnPropertyChanged(nameof(IsFirstVisible));
             OnPropertyChanged(nameof(IsSecondVisible));
-            OnPropertyChanged(nameof(IsThirdVisible));
         }
     }
 

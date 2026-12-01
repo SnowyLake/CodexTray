@@ -20,6 +20,11 @@ internal static class Program
     /// </summary>
     private static async Task<int> Main(string[] args)
     {
+        if (args is ["--version"] or ["-p", "/usage", ..] or ["acp", ..])
+        {
+            return GeminiCliUsageTests.RunFixture(args);
+        }
+
         if (args.SequenceEqual(["--grok-live"], StringComparer.Ordinal))
         {
             return await RunGrokLiveAsync();
@@ -76,13 +81,9 @@ internal static class Program
         await RunAsync("refreshes expired Grok Build OAuth", TestGrokBuildOAuthRefreshAsync);
         await RunAsync("prefers Grok settings display name", TestGrokSettingsSubscriptionTierAsync);
         await RunAsync("ignores OpenCode OAuth for Grok", TestGrokIgnoresOpenCodeOAuthAsync);
-        await RunAsync("collects Gemini quota and refreshes OAuth", TestGeminiUsageCollectorAsync);
-        await RunAsync("decodes Windows and IDE Gemini credentials", GeminiCredentialTests.EncodingsAsync);
-        await RunAsync("preserves nested Gemini credentials and bounds OAuth refresh", GeminiCredentialTests.RefreshPersistenceAsync);
         await RunAsync("rejects stale OAuth credential updates", OAuthCredentialConcurrencyTests.RunAsync);
-        await RunAsync("uses only complete local Gemini OAuth client pairs", GeminiCredentialTests.RefreshConfigurationAsync);
-        await RunAsync("handles Gemini refresh buffer, read-only OAuth refresh, discovery and status", GeminiCredentialTests.RefreshBufferAndOwnerRecoveryAsync);
-        await RunAsync("guards Gemini client scanning, junctions, locks, Retry-After and UIA", GeminiCredentialTests.ReviewRegressionsAsync);
+        await RunAsync("collects Gemini quota through the Antigravity CLI", GeminiCliUsageTests.RunAsync);
+        await RunAsync("reports Gemini CLI status accessibly and tracks manual refreshes", GeminiDashboardTests.RunAsync);
         await RunAsync("includes published model pricing", TestPublishedModelPricingAsync);
         await RunAsync("summarizes API refresh statuses", TestApiUsageSummaryAsync);
         await RunAsync("publishes completed refresh sources independently", TestIndependentRefreshAsync);
@@ -665,14 +666,11 @@ internal static class Program
                 {
                     Snapshot = new GeminiUsageSnapshot
                     {
-                        Source = "cloud_code",
                         UpdatedAt = geminiNow,
                         GeminiFiveHour = new UsageLimit { Name = "session", WindowMinutes = 300, RemainingPercent = 90, UsedPercent = 10, ResetsAt = geminiNow.AddHours(3).ToUnixTimeSeconds() },
                         GeminiWeekly = new UsageLimit { Name = "weekly", WindowMinutes = 10_080, RemainingPercent = 75, UsedPercent = 25, ResetsAt = geminiNow.AddDays(4).ToUnixTimeSeconds() },
-                        ArgonWeekly = new UsageLimit { Name = "argon_weekly", WindowMinutes = 10_080, RemainingPercent = 55, UsedPercent = 45, ResetsAt = geminiNow.AddDays(4).ToUnixTimeSeconds() },
                         PartnerFiveHour = new UsageLimit { Name = "partner_session", WindowMinutes = 300, RemainingPercent = 85, UsedPercent = 15, ResetsAt = geminiNow.AddHours(2).ToUnixTimeSeconds() },
                         PartnerWeekly = new UsageLimit { Name = "partner_weekly", WindowMinutes = 10_080, RemainingPercent = 65, UsedPercent = 35, ResetsAt = geminiNow.AddDays(5).ToUnixTimeSeconds() },
-                        SubscriptionTier = "PRO",
                         IsAvailable = true,
                     },
                     StatusMessage = string.Empty,
@@ -689,59 +687,33 @@ internal static class Program
                 System.Windows.Controls.Border geminiPartnerCard = (System.Windows.Controls.Border)window.FindName("GeminiPartnerCard");
                 AssertEqual(codexPrimaryCard.ActualHeight, geminiPrimaryCard.ActualHeight, "Gemini large card height");
                 AssertEqual(codexResetCreditsCard.ActualHeight, geminiPartnerCard.ActualHeight, "Gemini small partner card height");
-                AssertEqual("PRO", viewModel.GeminiPlanDisplay, "Gemini subscription badge");
+                AssertEqual("90%", viewModel.GeminiSessionQuota.PercentText, "Gemini 5h session quota display");
+                AssertEqual("75%", viewModel.GeminiWeeklyQuota.PercentText, "Gemini weekly quota display");
+                AssertEqual("85%", viewModel.GeminiPartnerSessionQuota.PercentText, "Gemini partner session quota display");
+                AssertEqual("65%", viewModel.GeminiPartnerWeeklyQuota.PercentText, "Gemini partner weekly quota display");
                 System.Windows.Controls.Grid geminiPageGrid = (System.Windows.Controls.Grid)window.FindName("GeminiPageGrid");
                 System.Windows.Controls.ContentControl geminiTokenCostDashboard = (System.Windows.Controls.ContentControl)window.FindName("GeminiTokenCostDashboard");
                 AssertTrue(ReferenceEquals(codexTokenCostDashboard.ContentTemplate, geminiTokenCostDashboard.ContentTemplate), "Codex and Gemini should share the token cost template");
                 AssertTrue(codexSectionHeights.SequenceEqual(geminiPageGrid.RowDefinitions.Select(row => row.ActualHeight)), "Codex and Gemini section heights");
-                System.Windows.Controls.StackPanel geminiPageIndicators = FindNamedDescendant<System.Windows.Controls.StackPanel>(geminiPrimaryCard, "PageIndicators");
-                System.Windows.Controls.Button geminiFirstButton = FindNamedDescendant<System.Windows.Controls.Button>(geminiPrimaryCard, "FirstPageButton");
-                System.Windows.Controls.Button geminiSecondButton = FindNamedDescendant<System.Windows.Controls.Button>(geminiPrimaryCard, "SecondPageButton");
-                System.Windows.Controls.Button geminiThirdButton = FindNamedDescendant<System.Windows.Controls.Button>(geminiPrimaryCard, "ThirdPageButton");
-                AssertEqual(System.Windows.Visibility.Visible, geminiPageIndicators.Visibility, "Gemini three-page primary card shows dots");
-                AssertEqual(System.Windows.Visibility.Visible, geminiThirdButton.Visibility, "Argon quota shows third indicator dot");
-                AssertEqual("Argon Weekly", geminiThirdButton.ToolTip, "Gemini Argon indicator tooltip");
-                AssertTrue(viewModel.GeminiQuotaPager.IsFirstSelected, "Gemini primary card starts on Session");
-                geminiPrimaryCard.RaiseEvent(new System.Windows.Input.MouseWheelEventArgs(System.Windows.Input.Mouse.PrimaryDevice, Environment.TickCount, -120) { RoutedEvent = System.Windows.Input.Mouse.PreviewMouseWheelEvent });
-                AssertTrue(viewModel.GeminiQuotaPager.IsSecondSelected, "mouse wheel switches Gemini large card to Weekly");
-                geminiPrimaryCard.RaiseEvent(new System.Windows.Input.MouseWheelEventArgs(System.Windows.Input.Mouse.PrimaryDevice, Environment.TickCount, -120) { RoutedEvent = System.Windows.Input.Mouse.PreviewMouseWheelEvent });
-                AssertTrue(viewModel.GeminiQuotaPager.IsThirdSelected, "mouse wheel switches Gemini large card to Argon");
-                geminiPrimaryCard.RaiseEvent(new System.Windows.Input.MouseWheelEventArgs(System.Windows.Input.Mouse.PrimaryDevice, Environment.TickCount, -120) { RoutedEvent = System.Windows.Input.Mouse.PreviewMouseWheelEvent });
-                AssertTrue(viewModel.GeminiQuotaPager.IsFirstSelected, "mouse wheel wraps Gemini large card back to Session");
-                geminiThirdButton.Command.Execute(geminiThirdButton.CommandParameter);
-                AssertTrue(viewModel.GeminiQuotaPager.IsThirdSelected, "clicking third dot selects Argon page");
-
-                System.Windows.Controls.StackPanel geminiPartnerIndicators = FindNamedDescendant<System.Windows.Controls.StackPanel>(geminiPartnerCard, "PageIndicators");
-                System.Windows.Controls.Button geminiPartnerFirstButton = FindNamedDescendant<System.Windows.Controls.Button>(geminiPartnerCard, "FirstPageButton");
-                System.Windows.Controls.Button geminiPartnerSecondButton = FindNamedDescendant<System.Windows.Controls.Button>(geminiPartnerCard, "SecondPageButton");
-                AssertEqual(System.Windows.Visibility.Visible, geminiPartnerIndicators.Visibility, "Gemini partner small card shows page dots");
-                AssertEqual("Session", geminiPartnerFirstButton.ToolTip, "Gemini partner dot 1 tooltip");
-                AssertEqual("Weekly", geminiPartnerSecondButton.ToolTip, "Gemini partner dot 2 tooltip");
-                geminiPartnerCard.RaiseEvent(new System.Windows.Input.MouseWheelEventArgs(System.Windows.Input.Mouse.PrimaryDevice, Environment.TickCount, -120) { RoutedEvent = System.Windows.Input.Mouse.PreviewMouseWheelEvent });
-                AssertTrue(viewModel.GeminiPartnerQuotaPager.IsSecondSelected, "mouse wheel switches Claude & GPT card to Weekly");
-                geminiPartnerFirstButton.Command.Execute(geminiPartnerFirstButton.CommandParameter);
-                AssertTrue(viewModel.GeminiPartnerQuotaPager.IsFirstSelected, "clicking first dot switches Claude & GPT card to Session");
-
-                viewModel.UpdateGeminiDashboard(new GeminiUsageDashboard
+                foreach (var (card, pager) in new[] { (geminiPrimaryCard, viewModel.GeminiQuotaPager), (geminiPartnerCard, viewModel.GeminiPartnerQuotaPager) })
                 {
-                    Snapshot = new GeminiUsageSnapshot
-                    {
-                        Source = "cloud_code",
-                        UpdatedAt = geminiNow,
-                        GeminiFiveHour = new UsageLimit { Name = "session", WindowMinutes = 300, RemainingPercent = 95, UsedPercent = 5, ResetsAt = geminiNow.AddHours(4).ToUnixTimeSeconds() },
-                        GeminiWeekly = new UsageLimit { Name = "weekly", WindowMinutes = 10_080, RemainingPercent = 80, UsedPercent = 20, ResetsAt = geminiNow.AddDays(5).ToUnixTimeSeconds() },
-                        ArgonWeekly = null,
-                        PartnerFiveHour = new UsageLimit { Name = "partner_session", WindowMinutes = 300, RemainingPercent = 90, UsedPercent = 10, ResetsAt = geminiNow.AddHours(4).ToUnixTimeSeconds() },
-                        PartnerWeekly = new UsageLimit { Name = "partner_weekly", WindowMinutes = 10_080, RemainingPercent = 70, UsedPercent = 30, ResetsAt = geminiNow.AddDays(6).ToUnixTimeSeconds() },
-                        SubscriptionTier = "ULTRA",
-                        IsAvailable = true,
-                    },
-                    StatusMessage = string.Empty,
-                }, CreateTokenCostStatistics(12));
-                content.UpdateLayout();
-                AssertEqual("ULTRA", viewModel.GeminiPlanDisplay, "Gemini Ultra subscription badge");
-                AssertEqual(System.Windows.Visibility.Collapsed, geminiThirdButton.Visibility, "absent Argon hides third dot");
-                AssertTrue(viewModel.GeminiQuotaPager.IsFirstSelected, "removing active Argon falls back to Session");
+                    var indicators = FindNamedDescendant<System.Windows.Controls.StackPanel>(card, "PageIndicators");
+                    var first = FindNamedDescendant<System.Windows.Controls.Button>(card, "FirstPageButton");
+                    var second = FindNamedDescendant<System.Windows.Controls.Button>(card, "SecondPageButton");
+                    AssertEqual(System.Windows.Visibility.Visible, indicators.Visibility, $"{card.Name} shows its page dots");
+                    AssertEqual(2, indicators.Children.Count, $"{card.Name} has exactly two windows");
+                    AssertEqual("Session", first.ToolTip, $"{card.Name} first dot");
+                    AssertEqual("Weekly", second.ToolTip, $"{card.Name} second dot");
+                    AssertTrue(pager.IsFirstSelected, $"{card.Name} starts on Session");
+                    card.RaiseEvent(new System.Windows.Input.MouseWheelEventArgs(System.Windows.Input.Mouse.PrimaryDevice, Environment.TickCount, -120) { RoutedEvent = System.Windows.Input.Mouse.PreviewMouseWheelEvent });
+                    AssertTrue(pager.IsSecondSelected, $"{card.Name} wheel switches to Weekly");
+                    card.RaiseEvent(new System.Windows.Input.MouseWheelEventArgs(System.Windows.Input.Mouse.PrimaryDevice, Environment.TickCount, -120) { RoutedEvent = System.Windows.Input.Mouse.PreviewMouseWheelEvent });
+                    AssertTrue(pager.IsFirstSelected, $"{card.Name} wheel wraps to Session");
+                    second.Command.Execute(second.CommandParameter);
+                    AssertTrue(pager.IsSecondSelected, $"{card.Name} second dot selects Weekly");
+                    first.Command.Execute(first.CommandParameter);
+                    AssertTrue(pager.IsFirstSelected, $"{card.Name} first dot selects Session");
+                }
 
                 DateTimeOffset openCodeNow = DateTimeOffset.Now;
                 viewModel.UpdateOpenCodeDashboard(new OpenCodeUsageDashboard
@@ -5325,141 +5297,6 @@ internal static class Program
     }
 
     /// <summary>
-    /// Verifies Gemini Cloud Code quota parsing, Argon optionality, tier normalization, and OAuth refresh persistence.
-    /// </summary>
-    private static async Task TestGeminiUsageCollectorAsync()
-    {
-        GeminiUsageSnapshot enabledBuckets = GeminiUsageCollector.ParseQuotaSummary("""
-            {"buckets":[
-                {"bucketId":"gemini-5h","remainingFraction":0.5},
-                {"bucketId":"gemini-argon-wtu-weekly","remainingFraction":1,"disabled":true},
-                {"bucketId":"3p-weekly","remainingFraction":1,"disabled":true}
-            ]}
-            """, DateTimeOffset.UtcNow);
-        AssertTrue(enabledBuckets.IsAvailable && enabledBuckets.GeminiFiveHour != null, "enabled quota stays available");
-        AssertTrue(enabledBuckets.ArgonWeekly == null && enabledBuckets.PartnerWeekly == null, "disabled buckets must not expose usable quota");
-
-        DateTimeOffset now = new(2026, 11, 16, 12, 0, 0, TimeSpan.FromHours(8));
-        using TempDirectory geminiHome = new();
-        string antigravityTokenDir = Path.Combine(geminiHome.Path, "antigravity-cli");
-        Directory.CreateDirectory(antigravityTokenDir);
-        string antigravityTokenPath = Path.Combine(antigravityTokenDir, "antigravity-oauth-token");
-        File.WriteAllText(antigravityTokenPath, JsonSerializer.Serialize(new
-        {
-            access_token = "ya29.pro-active-token",
-            refresh_token = "1//pro-refresh",
-            expiry_date = now.AddHours(1).ToUnixTimeMilliseconds(),
-        }));
-
-        string proQuotaBody = JsonSerializer.Serialize(new
-        {
-            groups = new object[]
-            {
-                new
-                {
-                    displayName = "Gemini",
-                    buckets = new object[]
-                    {
-                        new { bucketId = "gemini-5h", remainingFraction = 0.85, resetTime = now.AddHours(3).ToString("O", CultureInfo.InvariantCulture) },
-                        new { bucketId = "gemini-weekly", remainingFraction = 0.72, resetTime = now.AddDays(4).ToString("O", CultureInfo.InvariantCulture) },
-                        new { bucketId = "gemini-argon-wtu-weekly", remainingFraction = 0.45, resetTime = now.AddDays(4).ToString("O", CultureInfo.InvariantCulture) },
-                    },
-                },
-                new
-                {
-                    displayName = "Claude & GPT",
-                    buckets = new object[]
-                    {
-                        new { bucketId = "3p-5h", remainingFraction = 0.90, resetTime = now.AddHours(2).ToString("O", CultureInfo.InvariantCulture) },
-                        new { bucketId = "3p-weekly", remainingFraction = 0.60, resetTime = now.AddDays(5).ToString("O", CultureInfo.InvariantCulture) },
-                    },
-                },
-            },
-        });
-
-        using HttpClient proClient = new(new GeminiOAuthHttpMessageHandler(
-            expectedAccessToken: "ya29.pro-active-token",
-            refreshedAccessToken: "ya29.unused",
-            expectedRefreshToken: "1//pro-refresh",
-            rotatedRefreshToken: "1//unused",
-            loadCodeAssistBody: "{\"cloudaicompanionProject\":\"proj-pro\",\"paidTier\":{\"id\":\"g1-pro-tier\"}}",
-            quotaSummaryBody: proQuotaBody,
-            requireRefreshOnOldToken: false));
-        GeminiUsageCollector proCollector = new(proClient, geminiHome.Path, nowProvider: () => now);
-        GeminiUsageSnapshot proSnapshot = await proCollector.CollectAsync(useAbsoluteResetTime: false);
-        AssertTrue(proSnapshot.IsAvailable, "Pro Gemini snapshot should be available");
-        AssertEqual("PRO", proSnapshot.SubscriptionTier, "g1-pro-tier normalizes to PRO");
-        AssertEqual(85, proSnapshot.GeminiFiveHour!.RemainingPercent, "Gemini 5h remaining percent");
-        AssertEqual("3h00m", proSnapshot.GeminiFiveHour.ResetLabel, "Gemini 5h countdown reset label");
-        AssertEqual(72, proSnapshot.GeminiWeekly!.RemainingPercent, "Gemini weekly remaining percent");
-        AssertEqual("4d00h", proSnapshot.GeminiWeekly.ResetLabel, "Gemini weekly countdown reset label");
-        AssertEqual(45, proSnapshot.ArgonWeekly!.RemainingPercent, "Argon weekly remaining percent");
-        AssertEqual(90, proSnapshot.PartnerFiveHour!.RemainingPercent, "Partner 5h remaining percent");
-        AssertEqual(60, proSnapshot.PartnerWeekly!.RemainingPercent, "Partner weekly remaining percent");
-
-        GeminiUsageSnapshot absoluteSnapshot = await proCollector.CollectAsync(useAbsoluteResetTime: true);
-        AssertEqual("15:00", absoluteSnapshot.GeminiFiveHour!.ResetLabel, "Gemini 5h absolute reset label");
-        AssertEqual("11-20", absoluteSnapshot.GeminiWeekly!.ResetLabel, "Gemini weekly absolute reset date");
-
-        File.Delete(antigravityTokenPath);
-        string cliTokenPath = Path.Combine(geminiHome.Path, "oauth_creds.json");
-        File.WriteAllText(cliTokenPath, JsonSerializer.Serialize(new
-        {
-            access_token = "ya29.old-ultra-token",
-            client_id = "fixture-cli-client",
-            client_secret = "fixture-cli-secret",
-            refresh_token = "1//ultra-refresh",
-            expiry_date = now.AddHours(1).ToUnixTimeMilliseconds(),
-        }));
-
-        string ultraQuotaBody = JsonSerializer.Serialize(new
-        {
-            response = new
-            {
-                groups = new object[]
-                {
-                    new
-                    {
-                        displayName = "Gemini",
-                        buckets = new object[]
-                        {
-                            new { bucketId = "gemini-5h", resetTime = now.AddHours(1).ToString("O", CultureInfo.InvariantCulture) },
-                            new { bucketId = "gemini-weekly", remainingFraction = 0.50, resetTime = now.AddDays(3).ToString("O", CultureInfo.InvariantCulture) },
-                        },
-                    },
-                    new
-                    {
-                        displayName = "Claude & GPT",
-                        buckets = new object[]
-                        {
-                            new { bucketId = "3p-5h", remainingFraction = 0.25, resetTime = now.AddHours(1).ToString("O", CultureInfo.InvariantCulture) },
-                            new { bucketId = "3p-weekly", remainingFraction = 0.40, resetTime = now.AddDays(3).ToString("O", CultureInfo.InvariantCulture) },
-                        },
-                    },
-                },
-            },
-        });
-
-        using HttpClient ultraClient = new(new GeminiOAuthHttpMessageHandler(
-            expectedAccessToken: "ya29.old-ultra-token",
-            refreshedAccessToken: "ya29.new-ultra-token",
-            expectedRefreshToken: "1//ultra-refresh",
-            rotatedRefreshToken: "1//rotated-ultra-refresh",
-            loadCodeAssistBody: "{\"cloudaicompanionProject\":{\"id\":\"proj-ultra\"},\"paidTier\":{\"id\":\"g1-ultra-tier\"}}",
-            quotaSummaryBody: ultraQuotaBody,
-            requireRefreshOnOldToken: true));
-        GeminiUsageCollector ultraCollector = new(ultraClient, geminiHome.Path, nowProvider: () => now);
-        GeminiUsageSnapshot ultraSnapshot = await ultraCollector.CollectAsync(useAbsoluteResetTime: false);
-        AssertTrue(ultraSnapshot.IsAvailable, "Ultra snapshot succeeds after OAuth refresh");
-        AssertEqual("ULTRA", ultraSnapshot.SubscriptionTier, "g1-ultra-tier normalizes to ULTRA");
-        AssertEqual(0, ultraSnapshot.GeminiFiveHour!.RemainingPercent, "omitted remainingFraction with resetTime is treated as 0%");
-        AssertEqual(50, ultraSnapshot.GeminiWeekly!.RemainingPercent, "Ultra weekly remaining percent");
-        AssertTrue(ultraSnapshot.ArgonWeekly == null, "Ultra plan without Argon bucket leaves ArgonWeekly null");
-        AssertTrue(File.ReadAllText(cliTokenPath).Contains("ya29.new-ultra-token", StringComparison.Ordinal), "refreshed access token is written back atomically");
-        AssertTrue(File.ReadAllText(cliTokenPath).Contains("1//rotated-ultra-refresh", StringComparison.Ordinal), "rotated refresh token is written back atomically");
-    }
-
-    /// <summary>
     /// Verifies Antigravity transcript and Gemini CLI session usage parsing, pricing, speed estimation, and snapshot deduplication.
     /// </summary>
     private static Task TestGeminiTokenCostCollectorAsync()
@@ -5937,97 +5774,6 @@ internal sealed class GrokOAuthRefreshHttpMessageHandler : HttpMessageHandler
         }
 
         throw new InvalidOperationException($"unexpected Grok request URI: {requestUri}");
-    }
-}
-
-internal sealed class GeminiOAuthHttpMessageHandler : HttpMessageHandler
-{
-    private const string k_LoadCodeAssistUrl = "https://daily-cloudcode-pa.googleapis.com/v1internal:loadCodeAssist";
-    private const string k_QuotaSummaryUrl = "https://daily-cloudcode-pa.googleapis.com/v1internal:retrieveUserQuotaSummary";
-    private const string k_TokenUrl = "https://oauth2.googleapis.com/token";
-    private readonly string m_ExpectedAccessToken;
-    private readonly string m_RefreshedAccessToken;
-    private readonly string m_ExpectedRefreshToken;
-    private readonly string m_RotatedRefreshToken;
-    private readonly string m_LoadCodeAssistBody;
-    private readonly string m_QuotaSummaryBody;
-    private readonly bool m_RequireRefreshOnOldToken;
-
-    /// <summary>
-    /// Creates a fake Cloud Code and Google OAuth message handler for Gemini collector tests.
-    /// </summary>
-    public GeminiOAuthHttpMessageHandler(
-        string expectedAccessToken,
-        string refreshedAccessToken,
-        string expectedRefreshToken,
-        string rotatedRefreshToken,
-        string loadCodeAssistBody,
-        string quotaSummaryBody,
-        bool requireRefreshOnOldToken)
-    {
-        m_ExpectedAccessToken = expectedAccessToken;
-        m_RefreshedAccessToken = refreshedAccessToken;
-        m_ExpectedRefreshToken = expectedRefreshToken;
-        m_RotatedRefreshToken = rotatedRefreshToken;
-        m_LoadCodeAssistBody = loadCodeAssistBody;
-        m_QuotaSummaryBody = quotaSummaryBody;
-        m_RequireRefreshOnOldToken = requireRefreshOnOldToken;
-    }
-
-    /// <summary>
-    /// Serves Cloud Code quota requests and OAuth refresh calls for tests.
-    /// </summary>
-    protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
-    {
-        string? url = request.RequestUri?.ToString();
-        if (url == k_TokenUrl)
-        {
-            string body = request.Content == null ? string.Empty : await request.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
-            if (!body.Contains($"refresh_token={Uri.EscapeDataString(m_ExpectedRefreshToken)}", StringComparison.Ordinal)
-                && !body.Contains($"refresh_token={m_ExpectedRefreshToken}", StringComparison.Ordinal))
-            {
-                throw new InvalidOperationException("missing Gemini refresh token");
-            }
-
-            if (!body.Contains("client_secret=", StringComparison.Ordinal))
-            {
-                throw new InvalidOperationException("Google OAuth refresh must include client_secret");
-            }
-
-            string response = JsonSerializer.Serialize(new
-            {
-                access_token = m_RefreshedAccessToken,
-                refresh_token = m_RotatedRefreshToken,
-                expires_in = 3600,
-            });
-            return new HttpResponseMessage(HttpStatusCode.OK)
-            {
-                Content = new StringContent(response, Encoding.UTF8, "application/json"),
-            };
-        }
-
-        if (url is k_LoadCodeAssistUrl or k_QuotaSummaryUrl)
-        {
-            string? bearer = request.Headers.Authorization?.Parameter;
-            if (m_RequireRefreshOnOldToken && bearer == m_ExpectedAccessToken)
-            {
-                return new HttpResponseMessage(HttpStatusCode.Unauthorized);
-            }
-
-            string expectedToken = m_RequireRefreshOnOldToken ? m_RefreshedAccessToken : m_ExpectedAccessToken;
-            if (bearer != expectedToken)
-            {
-                throw new InvalidOperationException("unexpected Gemini access token");
-            }
-
-            string payload = url == k_LoadCodeAssistUrl ? m_LoadCodeAssistBody : m_QuotaSummaryBody;
-            return new HttpResponseMessage(HttpStatusCode.OK)
-            {
-                Content = new StringContent(payload, Encoding.UTF8, "application/json"),
-            };
-        }
-
-        throw new InvalidOperationException($"unexpected Gemini request URI: {url}");
     }
 }
 

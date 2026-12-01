@@ -55,15 +55,13 @@ public static class UsageDiagnostics
             || error.Contains("Authentication", StringComparison.OrdinalIgnoreCase)
             || error.Contains("Sign in", StringComparison.OrdinalIgnoreCase)
             || error.Contains("access denied", StringComparison.OrdinalIgnoreCase)
-            || error.Contains("Open Antigravity", StringComparison.OrdinalIgnoreCase)
-            || error.Contains("Open Gemini", StringComparison.OrdinalIgnoreCase)
-            || error.Contains("Renew ", StringComparison.OrdinalIgnoreCase)
             || error.Contains("HTTP 401")
             || error.Contains("HTTP 403"))
         {
             return "Authentication";
         }
-        if (error.Contains("Enter ", StringComparison.OrdinalIgnoreCase) || error.Contains("Not refreshed", StringComparison.OrdinalIgnoreCase))
+        if (error is "Install Antigravity CLI" or "Update Antigravity CLI" or "Check subscription account in agy"
+            || error.Contains("Enter ", StringComparison.OrdinalIgnoreCase) || error.Contains("Not refreshed", StringComparison.OrdinalIgnoreCase))
         {
             return "Configuration / pending";
         }

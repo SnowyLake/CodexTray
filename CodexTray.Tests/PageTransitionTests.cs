@@ -179,10 +179,9 @@ internal static class PageTransitionTests
                 var pager = (TrayPopupViewModel.QuotaPagerViewModel)card.DataContext;
                 pager.FirstQuota.UpdateUsedPercent(25, "fixture");
                 pager.SecondQuota.UpdateUsedPercent(50, "fixture");
-                pager.ThirdQuota?.UpdateUsedPercent(75, "fixture");
                 Grid content = (Grid)Descendants(card).OfType<ContentControl>().Single(control => control.Name == "FirstQuotaContent").Parent;
                 StackPanel indicators = Descendants(card).OfType<StackPanel>().Single(panel => panel.Name == "PageIndicators");
-                var lastQuota = pager.ThirdQuota ?? pager.SecondQuota;
+                var lastQuota = pager.SecondQuota;
                 pager.SelectQuotaCommand.Execute(lastQuota);
                 Pump();
                 Check(IsIdle(indicators) && IsIdle(card), "quota transitions must keep the card and page indicators fixed");

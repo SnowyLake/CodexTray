@@ -35,7 +35,7 @@ internal static class AppUpdateProcess
             startInfo.ArgumentList.Add(argument);
         }
 
-        using Process process = Process.Start(startInfo) ?? throw new AppUpdateException("The update could not be started.");
+        using Process process = WindowsProcessStart.Start(startInfo) ?? throw new AppUpdateException("The update could not be started.");
     }
 }
 
