@@ -414,11 +414,6 @@
                                         ContentTemplate="{StaticResource QuotaDataTemplate}"
                                         HorizontalContentAlignment="Stretch"
                                         Visibility="{Binding IsSecondVisible, Converter={StaticResource BooleanToVisibilityConverter}}" />
-                        <ContentControl x:Name="ThirdQuotaContent"
-                                        Content="{Binding ThirdQuota}"
-                                        ContentTemplate="{StaticResource QuotaDataTemplate}"
-                                        HorizontalContentAlignment="Stretch"
-                                        Visibility="{Binding IsThirdVisible, Converter={StaticResource BooleanToVisibilityConverter}}" />
                     </Grid>
                     <StackPanel x:Name="PageIndicators"
                                 HorizontalAlignment="Left"
@@ -449,22 +444,6 @@
                                 <Style BasedOn="{StaticResource QuotaPageIndicatorButtonStyle}" TargetType="{x:Type ui:Button}">
                                     <Style.Triggers>
                                         <DataTrigger Binding="{Binding IsSecondSelected}" Value="True">
-                                            <Setter Property="Foreground" Value="{Binding SelectedBrush}" />
-                                        </DataTrigger>
-                                    </Style.Triggers>
-                                </Style>
-                            </ui:Button.Style>
-                        </ui:Button>
-                        <ui:Button x:Name="ThirdPageButton"
-                                Command="{Binding SelectQuotaCommand}"
-                                CommandParameter="{Binding ThirdQuota}"
-                                ToolTip="{Binding ThirdQuota.TooltipTitle}"
-                                AutomationProperties.Name="{Binding ThirdQuota.TooltipTitle}"
-                                Visibility="{Binding HasThirdPage, Converter={StaticResource BooleanToVisibilityConverter}}">
-                            <ui:Button.Style>
-                                <Style BasedOn="{StaticResource QuotaPageIndicatorButtonStyle}" TargetType="{x:Type ui:Button}">
-                                    <Style.Triggers>
-                                        <DataTrigger Binding="{Binding IsThirdSelected}" Value="True">
                                             <Setter Property="Foreground" Value="{Binding SelectedBrush}" />
                                         </DataTrigger>
                                     </Style.Triggers>
@@ -1427,29 +1406,42 @@
                                 <ColumnDefinition Width="*" />
                                 <ColumnDefinition Width="Auto" />
                             </Grid.ColumnDefinitions>
-                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                            <Grid VerticalAlignment="Center">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="*" />
+                                </Grid.ColumnDefinitions>
                                 <TextBlock Text="Gemini"
                                            Foreground="{DynamicResource TextFillColorPrimaryBrush}"
                                            FontSize="26"
                                            FontWeight="Medium"
                                            VerticalAlignment="Center" />
-                                <Border MinWidth="32"
+                                <Border x:Name="GeminiPlanBadge"
+                                        Grid.Column="1"
+                                        HorizontalAlignment="Left"
+                                        MinWidth="32"
                                         Height="16"
-                                        Margin="6,6,0,0"
+                                        Margin="6,6,8,0"
                                         VerticalAlignment="Top"
                                         Padding="6,0"
                                         CornerRadius="4"
                                         Background="Transparent"
                                         BorderBrush="{Binding GeminiPlanBadgeBrush}"
-                                        BorderThickness="1">
+                                        BorderThickness="1"
+                                        ToolTip="{Binding GeminiPlanTooltip}"
+                                        ToolTipService.InitialShowDelay="{StaticResource ToolTipInitialShowDelay}"
+                                        ToolTipService.ShowDuration="{StaticResource ToolTipShowDuration}">
                                     <TextBlock Text="{Binding GeminiPlanDisplay}"
                                                Foreground="{Binding GeminiPlanBadgeBrush}"
                                                FontWeight="Normal"
                                                FontSize="9.5"
+                                               TextTrimming="CharacterEllipsis"
                                                HorizontalAlignment="Center"
-                                               VerticalAlignment="Center" />
+                                               VerticalAlignment="Center"
+                                               AutomationProperties.Name="{Binding GeminiPlanDisplay}"
+                                               AutomationProperties.HelpText="{Binding GeminiPlanTooltip, TargetNullValue=''}" />
                                 </Border>
-                            </StackPanel>
+                            </Grid>
                             <StackPanel Grid.Column="1" Orientation="Horizontal">
                                 <ui:Button VerticalAlignment="Center"
                                         Command="{Binding GeminiSessionLogs.ToggleCommand}"

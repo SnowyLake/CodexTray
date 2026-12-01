@@ -1,5 +1,6 @@
 using CodexTray.Core;
 using CodexTray.App;
+using System.ComponentModel;
 using System.Diagnostics;
 using System.Globalization;
 using System.IO.Compression;
@@ -27,9 +28,36 @@ internal static class AppUpdateTests
         failures += await RunAsync("rejects reparse points in update and recovery paths", TestUpdateReparsePointsAsync);
         failures += await RunAsync("does not extract or clean up through reparse points", TestUpdateReparseCleanupAsync);
         failures += await RunAsync("round-trips update process arguments", TestUpdateArgumentsAsync);
+        failures += await RunAsync("waits for CLI pipe handles before launching the updater", TestUpdateLaunchIsolationAsync);
         failures += await RunAsync("rejects updates from a development build", TestRejectDevelopmentBuildAsync);
         failures += await RunAsync("keeps update indicators until the available release changes", TestUpdateIndicatorsAsync);
         return failures;
+    }
+
+    private static async Task TestUpdateLaunchIsolationAsync()
+    {
+        using TempDirectory temp = new();
+        AppUpdateHandoff handoff = new(Path.Combine(temp.Path, "missing-updater.exe"), temp.Path, temp.Path, "unused");
+        using ManualResetEventSlim starting = new();
+        Task<bool> attempt;
+        lock (WindowsProcessStart.HandleInheritanceLock)
+        {
+            attempt = Task.Run(() =>
+            {
+                starting.Set();
+                try
+                {
+                    AppUpdateProcess.Start(handoff, Environment.ProcessId);
+                    return false;
+                }
+                catch (Win32Exception exception) when (exception.NativeErrorCode == 2)
+                {
+                    return true;
+                }
+            });
+            AssertTrue(starting.Wait(TimeSpan.FromSeconds(5)) && !attempt.Wait(200), "the updater must wait until the CLI closes its inheritable pipes");
+        }
+        AssertTrue(await attempt.WaitAsync(TimeSpan.FromSeconds(5)), "release the launch gate before waiting for any child process");
     }
 
     /// <summary>

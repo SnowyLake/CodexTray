@@ -61,14 +61,14 @@
 - **凭据存储与脱敏**:
   - OAuth token 绝不复制到 `settings.json`, 日志, 诊断文本或插件配置.
   - API 监控凭据目前在 `settings.json`, `settings.last-good.json` 与 `settings.damaged-*.json` 中以明文存储; `CredentialInput` 仅用于屏幕遮挡且离开编辑态即重置, **不得**在文档或界面中将其表述为加密存储.
-  - `UsageDiagnostics` 与 `OAuthTokenHelpers` 必须输出固定错误类别或白名单 OAuth 错误码, 严禁回显服务端 `reason phrase`, `error_description`, 原始响应体, URL, 账号或卡片名称.
+  - `UsageDiagnostics` 与 `OAuthTokenHelpers` 必须输出固定错误类别, 严禁回显服务端 `reason phrase`, `error_description`, 原始响应体, 外部 CLI 的原始输出, URL, 账号或卡片名称.
 - **API 监控网络约束**: 卡片保存与采集共用 Base URL 校验. 远程目标强制 HTTPS; HTTP 仅允许 `localhost` 与字面回环 IP 且必须绕过系统代理. 生产 HTTP 客户端禁用自动重定向与 Cookie. 卡片更换 provider 或目标源 (协议/主机/端口) 时必须清空已保存的密钥与 User ID, 同源改路径则保留.
 
 ### 凭据读写与重试边界
 
-- **事务写回与并发换号保护**: Grok 与 Gemini 对本地 JSON 凭据文件的续期写回必须使用 `AtomicFile` 的 NTFS 事务写回, 并在网络请求前后校验文件内容指纹 (以及 Gemini 状态代次), 检测到原客户端换号, 登出或应用重置时必须丢弃旧结果, 不得覆盖新凭据. 遇到文件锁定或非 TxF 卷无法事务写回时, 不得强制覆写 (Grok 仅继续使用仍有效的 token, Gemini 回退到按来源绑定的私有内存缓存).
-- **只读来源与静默原则**: Windows 凭据管理器, Antigravity IDE `state.vscdb`, Cursor `state.vscdb` 与 OpenCode `opencode.db` / `auth.json` 一律只读不写回. 后台刷新**永不**拉起 `agy` 等外部 CLI 子进程或弹出浏览器登录窗, 也**不**自动续期 Cursor 或 OpenCode 登录 (OpenCode 服务端会轮换 refresh token, 无写回续期会破坏原客户端会话).
-- **OAuth 客户端配对安全**: Gemini / Antigravity 的 OAuth `client_id` / `client_secret` 严禁硬编码进仓库; 仅从凭据文件, 环境变量或本机已安装应用运行时动态提取. 扫描本机路径前必须通过 `AppUpdatePaths.EnsureSafePath` 拒绝重解析点.
+- **事务写回与并发换号保护**: Grok 对本地 JSON 凭据文件的续期写回必须使用 `AtomicFile` 的 NTFS 事务写回, 并在网络请求前后校验文件内容指纹, 检测到原客户端换号, 登出或应用重置时必须丢弃旧结果, 不得覆盖新凭据. 遇到文件锁定或非 TxF 卷无法事务写回时, 不得强制覆写 (仅继续使用仍有效的 token).
+- **只读来源与静默原则**: Cursor `state.vscdb` 与 OpenCode `opencode.db` / `auth.json` 一律只读不写回, 且**不**自动续期 Cursor 或 OpenCode 登录 (OpenCode 服务端会轮换 refresh token, 无写回续期会破坏原客户端会话). 所有来源均禁止触发交互式登录或弹出浏览器. 仅 Gemini 的额度与个人订阅档位可按以下边界调用官方 `agy` 子进程.
+- **Gemini 认证与进程边界**: 登录与续期由官方 `agy` 管理. CodexTray 不得自行读取客户端凭据, 扫描客户端二进制或接管交互式状态栏. 额度与档位须使用同一份已核实支持只读参数的可执行文件, 避免用户设置或 CLI 降级导致 `/usage` 被当成模型提示词. Windows 必须在创建额度和 ACP 进程时就限制其启动子进程, 因为 CLI 在读取输入前即可触发浏览器登录. 无法施加限制时跳过对应查询. 后台调用须隐藏窗口, 抑制每次查询的运行日志, 并在超时或托盘退出时回收进程. 更新助手的启动须与 CLI 管道的句柄交接串行, 避免助手继承写端并阻塞托盘退出.
 - **重试范围限制**: `UsageHttp` 的重试机制 (网络错误, 超时, 429, 5xx) 仅用于只读额度与用量查询, **绝不**用于 OAuth token 刷新 POST. 401/403, 其他 4xx 与解析错误不自动重试; 单次采集已预刷新后遇到 401/403 不再次触发续期. 遇到 `Retry-After` 超出等待预算时直接失败, 不缩短服务端要求的等待时长.
 
 ### 外部数据来源与统计口径
@@ -86,10 +86,11 @@
   - 额度查询固定走 `GET https://opencode.ai/zen/go/v1/usage` (OAuth 额外查 `GET https://opencode.ai/console/api/go/status` 获取 `go` / `go-plus` / `go-teams` 档位); 未登录或明确无订阅 (`EntitlementError` 或 `go/status` 明确无订阅) 时回退为 `FREE` 档位与三项 `100%` 额度; 无法识别的 `go/status` 响应, 过期 OAuth 或多条冲突活跃凭据按失败处理, 不静默伪装为 `FREE`. 未开始的滚动 5 小时窗口 (`percent == 0` 且 `resetsAt ≈ capturedAt + 5h`) 以收到响应时的时间 (无 `Date` 头时) 判定并丢弃占位重置时间.
   - OpenCode 本地 Token Cost 统计所有通过 OpenCode 调用的模型 (不按 `providerID` 过滤), 在 SQLite 侧过滤并投影计费字段, 同时覆盖 v2 `session_message` (`assistant`/`compaction`), `event` (`session.usage.recorded` 压缩与标题生成, 同笔压缩只计一次) 与 v1 `message`/`part` (`step-finish` 配对父消息耗时), 过滤 v2/v1 分叉复制历史, 仅在取得有效用量或明确排除模型后按消息 `id` 去重, 且旧 Claude/Gemini 型号不通过自报费用绕过未定价规则; Codex, Grok 与 Gemini 本地日志各自隔离, **不得**读取 OpenCode 会话.
 - **Gemini, Antigravity 与本地日志**:
-  - Codex, Grok 与 Gemini 均不读取 OpenCode 会话.
+  - Gemini 的定时与手动额度刷新都使用官方 `agy` 的非交互式 `/usage`. 每次查询都会请求上游, 因此失败后定时刷新应退避, 手动刷新可立即重试.
+  - 仅映射明确识别且启用的 Gemini 与 Claude & GPT 五小时和每周窗口. 个人档位只取 ACP 认证响应中的套餐名. 额度响应没有账号标识, 因此徽章须保留自己的核验时间, 手动刷新可重新核验. 档位缺失或认证失败时保留本次有效额度.
+  - Gemini 页面的 Token Cost 与 Session Logs 继续独立只读采集本机 Antigravity (含 T3 Code) 与 Gemini CLI 会话日志, 不依赖 `agy` 安装或登录状态. Codex, Grok 与 Gemini 均不读取 OpenCode 会话.
   - Gemini CLI 用量严格遵循官方定义: `input` 已含缓存, `tool` 另计普通输入, `output + thoughts` 为输出, **不要**根据 `total` 猜测反推. 恢复旧 `.json` 与同名 `.jsonl` 共存时只计 `.jsonl`.
   - Antigravity 日志缺少模型 ID 时, 仅只读同一数据根下的会话 SQLite 库做明确无冲突补读, **不**向库内写入也不凭空新增用量事件; 无法确认时保留 `Unknown` 且不估价.
-  - 服务端标记 `disabled: true` 的额度桶不展示.
 - **定价表与统计边界**:
   - `Resources/model-pricing.json` 按官方 Standard 文本非优惠原价的基础上下文档位维护, 不应用限时促销折扣, 不拆长上下文阶梯加价, 历史事件按当前价格表重算.
   - Claude 仅维护 4.6 及之后版本, Gemini 仅维护 3.1 Pro 及之后版本; 旧版本不映射到新模型价格, 保留历史 token 并标记未定价.
@@ -117,7 +118,7 @@
 以下上游源码与官方文档用于核对协议字段与价格表, 修改相关采集或定价前优先复核:
 
 - Gemini CLI 会话字段与记录实现: [chatRecordingTypes.ts](https://github.com/google-gemini/gemini-cli/blob/main/packages/core/src/services/chatRecordingTypes.ts), [chatRecordingService.ts](https://github.com/google-gemini/gemini-cli/blob/main/packages/core/src/services/chatRecordingService.ts)
-- Antigravity 凭据与 IDE protobuf 结构: [agy 脱敏文件示例 (#479)](https://github.com/google-antigravity/antigravity-cli/issues/479), [Antigravity-Manager protobuf.rs](https://github.com/lbjlaq/Antigravity-Manager/blob/main/src-tauri/src/utils/protobuf.rs)
+- Antigravity CLI 额度与档位参考: [无头 /usage (#2053)](https://github.com/google-antigravity/antigravity-cli/issues/2053#issuecomment-7276575602), [官方 ACP 认证说明](https://antigravity.google/docs/ide/extensions/acp/#authentication), [个人套餐响应样例 (#1705)](https://github.com/google-antigravity/antigravity-cli/issues/1705)
 - Grok 本地费用与 Codex 速度估算参考: [CCSwitch Grok Build 导入](https://github.com/farion1231/cc-switch/blob/c0050623194303ecc95c3ce7ca8e362bce21e762/src-tauri/src/services/session_usage_grokbuild.rs), [codex-tps analysis.go](https://github.com/adenta/codex-tps/blob/be549617f50409c8c0e15a8a6838520ec12d2bb1/analysis.go)
 - OpenCode 额度与本地历史参考: [anomalyco/opencode usage-limits.ts](https://github.com/anomalyco/opencode/blob/44593c514ec56444a5f49954fa6a30d27cb5270f/packages/core/src/usage-limits.ts), [console-access.ts](https://github.com/anomalyco/opencode/blob/44593c514ec56444a5f49954fa6a30d27cb5270f/packages/core/src/console-access.ts), [session/stats.ts](https://github.com/anomalyco/opencode/blob/44593c514ec56444a5f49954fa6a30d27cb5270f/packages/core/src/session/stats.ts), [OpenUsage OpenCodeUsageMapper.swift](https://github.com/robinebers/openusage/blob/main/Sources/OpenUsage/Providers/OpenCode/OpenCodeUsageMapper.swift), [CodexBar OpenCodeGoLocalUsageReader.swift](https://github.com/steipete/CodexBar/blob/main/Sources/CodexBarCore/Providers/OpenCodeGo/OpenCodeGoLocalUsageReader.swift)
 - 官方模型价格表: [Claude Pricing](https://platform.claude.com/docs/en/about-claude/pricing), [Gemini Developer API Pricing](https://aistudio.google.com/docs/pricing), [Google Cloud Gemini Pricing](https://cloud.google.com/gemini-enterprise-agent-platform/generative-ai/pricing), [Cursor Models & Pricing](https://cursor.com/docs/models-and-pricing)

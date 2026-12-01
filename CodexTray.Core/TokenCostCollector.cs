@@ -273,7 +273,8 @@ public sealed class TokenCostCollector
     internal TokenCostStatistics CollectGemini(string? geminiDirectory, string? userProfileDirectory, DateTimeOffset? now, CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        string root = GeminiUsageCollector.ResolveGeminiHomePath(geminiDirectory);
+        string? configuredRoot = string.IsNullOrWhiteSpace(geminiDirectory) ? Environment.GetEnvironmentVariable("GEMINI_HOME") : geminiDirectory;
+        string root = string.IsNullOrWhiteSpace(configuredRoot) ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".gemini") : configuredRoot;
         DateTimeOffset current = now ?? DateTimeOffset.Now;
         Dictionary<string, ModelPricing> pricing = LoadPricing(cancellationToken);
         TokenCostPeriodAccumulator accumulator = new(current);

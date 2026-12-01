@@ -34,6 +34,7 @@ internal sealed class TrayController : IDisposable
     private readonly DispatcherTimer m_RefreshTimer;
     private readonly CancellationTokenSource m_LifetimeCancellation = new();
     private readonly Lock m_TaskLock = new();
+    private CancellationTokenSource? m_GeminiQuotaCancellation;
     private AppSettings m_Settings;
     private LightweightHttpServer? m_Server;
     private TrayPopupWindow? m_TrayPopupWindow;
@@ -546,6 +547,12 @@ internal sealed class TrayController : IDisposable
         }
     }
 
+    private void ResetGeminiQuota()
+    {
+        m_GeminiQuotaCancellation?.Cancel();
+        m_GeminiUsageCollector.ResetState();
+    }
+
     /// <summary>
     /// Restores validated settings while invalidating in-flight publications from the previous configuration.
     /// </summary>
@@ -555,7 +562,7 @@ internal sealed class TrayController : IDisposable
         {
             m_Settings = m_SettingsStore.RestoreBackup();
             m_ApiSnapshots = new();
-            m_GeminiUsageCollector.ResetState();
+            ResetGeminiQuota();
             m_PopupViewModel?.LoadRecoveredSettings(m_Settings);
             if ((m_Settings.VisiblePages & PageItem.Gemini) == 0)
             {
@@ -629,7 +636,7 @@ internal sealed class TrayController : IDisposable
         if (geminiWasEnabled && !geminiIsEnabled)
         {
             m_UsageCache.ClearGemini();
-            m_GeminiUsageCollector.ResetState();
+            ResetGeminiQuota();
             m_PopupViewModel?.UpdateGeminiDashboard(GeminiUsageDashboard.Empty);
             m_PopupViewModel?.UpdateGeminiTokenCost(null);
         }
@@ -872,6 +879,8 @@ internal sealed class TrayController : IDisposable
             m_PopupViewModel.IsRefreshing = true;
         }
 
+        using CancellationTokenSource? geminiQuota = (visiblePages & PageItem.Gemini) != 0 ? CancellationTokenSource.CreateLinkedTokenSource(cancellationToken) : null;
+        m_GeminiQuotaCancellation = geminiQuota;
         try
         {
             bool useAbsoluteResetTime = m_Settings.UseAbsoluteResetTime;
@@ -899,9 +908,11 @@ internal sealed class TrayController : IDisposable
                     result => m_PopupViewModel?.UpdateGrokTokenCost(result.Statistics, result.Error), localCosts: true));
             }
 
-            if ((visiblePages & PageItem.Gemini) != 0)
+            if (geminiQuota != null)
             {
-                children.Add(PublishAsync(PageItem.Gemini, Task.Run(() => m_GeminiUsageCollector.CollectDashboardAsync(useAbsoluteResetTime, cancellationToken, (request.ManualPages & PageItem.Gemini) != 0), cancellationToken),
+                CancellationToken quotaToken = geminiQuota.Token;
+                bool manual = (request.ManualPages & PageItem.Gemini) != 0;
+                children.Add(PublishAsync(PageItem.Gemini, Task.Run(() => m_GeminiUsageCollector.CollectDashboardAsync(useAbsoluteResetTime, quotaToken, manual), quotaToken),
                     dashboard =>
                     {
                         m_UsageCache.UpdateGemini(GeminiUsageCollector.BuildPluginUsage(dashboard));
@@ -942,6 +953,7 @@ internal sealed class TrayController : IDisposable
         }
         finally
         {
+            m_GeminiQuotaCancellation = null;
             if (!IsExiting && m_PopupViewModel != null)
             {
                 m_PopupViewModel.IsRefreshing = false;
@@ -1004,7 +1016,6 @@ internal sealed class TrayController : IDisposable
                             {
                                 Snapshot = new GeminiUsageSnapshot
                                 {
-                                    Source = "gemini",
                                     UpdatedAt = now,
                                     IsAvailable = false,
                                 },

@@ -146,7 +146,7 @@ public sealed class OpenCodeUsageCollector
 
         if (!response.IsSuccessStatusCode)
         {
-            throw new UsageHttpException(response.StatusCode, retryAfter: OAuthTokenHelpers.TryReadRetryAfter(response));
+            throw new UsageHttpException(response.StatusCode);
         }
 
         DateTimeOffset receivedAt = m_NowProvider();
