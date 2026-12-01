@@ -900,7 +900,7 @@ public:
         case TMI_COPYRIGHT:
             return L"MIT";
         case TMI_VERSION:
-            return L"6.5.2";
+            return L"6.5.3";
         case TMI_URL:
             return L"";
         default:
