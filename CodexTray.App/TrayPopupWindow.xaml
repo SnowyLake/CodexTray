@@ -423,8 +423,8 @@
                         <ui:Button x:Name="FirstPageButton"
                                 Command="{Binding SelectQuotaCommand}"
                                 CommandParameter="{Binding FirstQuota}"
-                                ToolTip="{Binding FirstQuota.TooltipTitle}"
-                                AutomationProperties.Name="{Binding FirstQuota.TooltipTitle}">
+                                ToolTip="{Binding FirstQuota.Title}"
+                                AutomationProperties.Name="{Binding FirstQuota.Title}">
                             <ui:Button.Style>
                                 <Style BasedOn="{StaticResource QuotaPageIndicatorButtonStyle}" TargetType="{x:Type ui:Button}">
                                     <Style.Triggers>
@@ -438,8 +438,8 @@
                         <ui:Button x:Name="SecondPageButton"
                                 Command="{Binding SelectQuotaCommand}"
                                 CommandParameter="{Binding SecondQuota}"
-                                ToolTip="{Binding SecondQuota.TooltipTitle}"
-                                AutomationProperties.Name="{Binding SecondQuota.TooltipTitle}">
+                                ToolTip="{Binding SecondQuota.Title}"
+                                AutomationProperties.Name="{Binding SecondQuota.Title}">
                             <ui:Button.Style>
                                 <Style BasedOn="{StaticResource QuotaPageIndicatorButtonStyle}" TargetType="{x:Type ui:Button}">
                                     <Style.Triggers>
@@ -516,6 +516,11 @@
                                         ContentTemplate="{StaticResource CompactPagedQuotaDataTemplate}"
                                         HorizontalContentAlignment="Stretch"
                                         Visibility="{Binding IsSecondVisible, Converter={StaticResource BooleanToVisibilityConverter}}" />
+                        <ContentControl x:Name="ThirdQuotaContent"
+                                        Content="{Binding ThirdQuota}"
+                                        ContentTemplate="{StaticResource CompactPagedQuotaDataTemplate}"
+                                        HorizontalContentAlignment="Stretch"
+                                        Visibility="{Binding IsThirdVisible, Converter={StaticResource BooleanToVisibilityConverter}}" />
                     </Grid>
                     <StackPanel x:Name="PageIndicators"
                                 HorizontalAlignment="Left"
@@ -525,8 +530,9 @@
                         <ui:Button x:Name="FirstPageButton"
                                 Command="{Binding SelectQuotaCommand}"
                                 CommandParameter="{Binding FirstQuota}"
-                                ToolTip="{Binding FirstQuota.TooltipTitle}"
-                                AutomationProperties.Name="{Binding FirstQuota.TooltipTitle}">
+                                ToolTip="{Binding FirstQuota.Title}"
+                                AutomationProperties.Name="{Binding FirstQuota.Title}"
+                                Visibility="{Binding FirstQuota.IsVisible, Converter={StaticResource BooleanToVisibilityConverter}}">
                             <ui:Button.Style>
                                 <Style BasedOn="{StaticResource QuotaPageIndicatorButtonStyle}" TargetType="{x:Type ui:Button}">
                                     <Style.Triggers>
@@ -540,12 +546,29 @@
                         <ui:Button x:Name="SecondPageButton"
                                 Command="{Binding SelectQuotaCommand}"
                                 CommandParameter="{Binding SecondQuota}"
-                                ToolTip="{Binding SecondQuota.TooltipTitle}"
-                                AutomationProperties.Name="{Binding SecondQuota.TooltipTitle}">
+                                ToolTip="{Binding SecondQuota.Title}"
+                                AutomationProperties.Name="{Binding SecondQuota.Title}"
+                                Visibility="{Binding SecondQuota.IsVisible, Converter={StaticResource BooleanToVisibilityConverter}}">
                             <ui:Button.Style>
                                 <Style BasedOn="{StaticResource QuotaPageIndicatorButtonStyle}" TargetType="{x:Type ui:Button}">
                                     <Style.Triggers>
                                         <DataTrigger Binding="{Binding IsSecondSelected}" Value="True">
+                                            <Setter Property="Foreground" Value="{Binding SelectedBrush}" />
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </ui:Button.Style>
+                        </ui:Button>
+                        <ui:Button x:Name="ThirdPageButton"
+                                Command="{Binding SelectQuotaCommand}"
+                                CommandParameter="{Binding ThirdQuota}"
+                                ToolTip="{Binding ThirdQuota.Title}"
+                                AutomationProperties.Name="{Binding ThirdQuota.Title}"
+                                Visibility="{Binding HasThirdPage, Converter={StaticResource BooleanToVisibilityConverter}}">
+                            <ui:Button.Style>
+                                <Style BasedOn="{StaticResource QuotaPageIndicatorButtonStyle}" TargetType="{x:Type ui:Button}">
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding IsThirdSelected}" Value="True">
                                             <Setter Property="Foreground" Value="{Binding SelectedBrush}" />
                                         </DataTrigger>
                                     </Style.Triggers>
@@ -1501,17 +1524,15 @@
                             <StackPanel x:Name="GeminiQuotaCardPanel"
                                         VerticalAlignment="Top">
                                 <Border x:Name="GeminiPrimaryCard"
-                                        DataContext="{Binding GeminiQuotaPager}"
                                         Margin="0,0,0,12"
-                                        PreviewMouseWheel="QuotaCard_PreviewMouseWheel"
                                         Style="{StaticResource LargeUsageCardStyle}">
-                                    <ContentControl Content="{Binding}"
-                                                    ContentTemplate="{StaticResource QuotaPagerDataTemplate}"
+                                    <ContentControl Content="{Binding GeminiSessionQuota}"
+                                                    ContentTemplate="{StaticResource QuotaDataTemplate}"
                                                     HorizontalContentAlignment="Stretch" />
                                 </Border>
 
-                                <Border x:Name="GeminiPartnerCard"
-                                        DataContext="{Binding GeminiPartnerQuotaPager}"
+                                <Border x:Name="GeminiSecondaryCard"
+                                        DataContext="{Binding GeminiSecondaryQuotaPager}"
                                         Margin="0"
                                         Padding="14,7,14,6"
                                         PreviewMouseWheel="QuotaCard_PreviewMouseWheel"
@@ -1647,21 +1668,21 @@
                             <StackPanel x:Name="OpenCodeQuotaCardPanel"
                                         VerticalAlignment="Top">
                                 <Border x:Name="OpenCodePrimaryCard"
-                                        DataContext="{Binding OpenCodeQuotaPager}"
                                         Margin="0,0,0,12"
-                                        PreviewMouseWheel="QuotaCard_PreviewMouseWheel"
                                         Style="{StaticResource LargeUsageCardStyle}">
-                                    <ContentControl Content="{Binding}"
-                                                    ContentTemplate="{StaticResource QuotaPagerDataTemplate}"
+                                    <ContentControl Content="{Binding OpenCodeSessionQuota}"
+                                                    ContentTemplate="{StaticResource QuotaDataTemplate}"
                                                     HorizontalContentAlignment="Stretch" />
                                 </Border>
 
-                                <Border x:Name="OpenCodeMonthlyCard"
+                                <Border x:Name="OpenCodeSecondaryCard"
+                                        DataContext="{Binding OpenCodeSecondaryQuotaPager}"
                                         Margin="0"
                                         Padding="14,7,14,6"
+                                        PreviewMouseWheel="QuotaCard_PreviewMouseWheel"
                                         Style="{StaticResource SmallUsageCardStyle}">
-                                    <ContentControl Content="{Binding OpenCodeMonthlyQuota}"
-                                                    ContentTemplate="{StaticResource CompactPagedQuotaDataTemplate}"
+                                    <ContentControl Content="{Binding}"
+                                                    ContentTemplate="{StaticResource CompactQuotaPagerDataTemplate}"
                                                     HorizontalContentAlignment="Stretch" />
                                 </Border>
                             </StackPanel>

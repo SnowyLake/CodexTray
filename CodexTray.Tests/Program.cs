@@ -684,9 +684,9 @@ internal static class Program
                 AssertTrue(geminiQuotaScrollViewer.ScrollableHeight == 0, $"Gemini quota cards should not scroll, actual {geminiQuotaScrollViewer.ScrollableHeight}");
                 AssertEqual(0d, geminiQuotaScrollViewer.ViewportHeight - geminiQuotaScrollViewer.ExtentHeight, "Gemini quota cards should fill the reserved region");
                 System.Windows.Controls.Border geminiPrimaryCard = (System.Windows.Controls.Border)window.FindName("GeminiPrimaryCard");
-                System.Windows.Controls.Border geminiPartnerCard = (System.Windows.Controls.Border)window.FindName("GeminiPartnerCard");
+                System.Windows.Controls.Border geminiSecondaryCard = (System.Windows.Controls.Border)window.FindName("GeminiSecondaryCard");
                 AssertEqual(codexPrimaryCard.ActualHeight, geminiPrimaryCard.ActualHeight, "Gemini large card height");
-                AssertEqual(codexResetCreditsCard.ActualHeight, geminiPartnerCard.ActualHeight, "Gemini small partner card height");
+                AssertEqual(codexResetCreditsCard.ActualHeight, geminiSecondaryCard.ActualHeight, "Gemini small secondary card height");
                 AssertEqual("90%", viewModel.GeminiSessionQuota.PercentText, "Gemini 5h session quota display");
                 AssertEqual("75%", viewModel.GeminiWeeklyQuota.PercentText, "Gemini weekly quota display");
                 AssertEqual("85%", viewModel.GeminiPartnerSessionQuota.PercentText, "Gemini partner session quota display");
@@ -695,25 +695,49 @@ internal static class Program
                 System.Windows.Controls.ContentControl geminiTokenCostDashboard = (System.Windows.Controls.ContentControl)window.FindName("GeminiTokenCostDashboard");
                 AssertTrue(ReferenceEquals(codexTokenCostDashboard.ContentTemplate, geminiTokenCostDashboard.ContentTemplate), "Codex and Gemini should share the token cost template");
                 AssertTrue(codexSectionHeights.SequenceEqual(geminiPageGrid.RowDefinitions.Select(row => row.ActualHeight)), "Codex and Gemini section heights");
-                foreach (var (card, pager) in new[] { (geminiPrimaryCard, viewModel.GeminiQuotaPager), (geminiPartnerCard, viewModel.GeminiPartnerQuotaPager) })
+                AssertTrue(ReferenceEquals(geminiPrimaryCard.DataContext, viewModel), "GeminiPrimaryCard displays Session directly without a pager");
+
+                var geminiSecondaryPager = viewModel.GeminiSecondaryQuotaPager;
+                var geminiIndicators = FindNamedDescendant<System.Windows.Controls.StackPanel>(geminiSecondaryCard, "PageIndicators");
+                var geminiFirst = FindNamedDescendant<System.Windows.Controls.Button>(geminiSecondaryCard, "FirstPageButton");
+                var geminiSecond = FindNamedDescendant<System.Windows.Controls.Button>(geminiSecondaryCard, "SecondPageButton");
+                var geminiThird = FindNamedDescendant<System.Windows.Controls.Button>(geminiSecondaryCard, "ThirdPageButton");
+                AssertEqual(System.Windows.Visibility.Visible, geminiIndicators.Visibility, "GeminiSecondaryCard shows its page dots");
+                AssertEqual(3, geminiIndicators.Children.Count, "GeminiSecondaryCard has three page dots");
+                AssertEqual("Weekly", geminiFirst.ToolTip, "GeminiSecondaryCard first dot");
+                AssertEqual("Claude & GPT Session", geminiSecond.ToolTip, "GeminiSecondaryCard second dot");
+                AssertEqual("Claude & GPT Weekly", geminiThird.ToolTip, "GeminiSecondaryCard third dot");
+                AssertTrue(geminiSecondaryPager.IsFirstSelected, "GeminiSecondaryCard starts on Weekly");
+                geminiSecondaryCard.RaiseEvent(new System.Windows.Input.MouseWheelEventArgs(System.Windows.Input.Mouse.PrimaryDevice, Environment.TickCount, -120) { RoutedEvent = System.Windows.Input.Mouse.PreviewMouseWheelEvent });
+                AssertTrue(geminiSecondaryPager.IsSecondSelected, "GeminiSecondaryCard wheel switches to Claude & GPT Session");
+                geminiSecondaryCard.RaiseEvent(new System.Windows.Input.MouseWheelEventArgs(System.Windows.Input.Mouse.PrimaryDevice, Environment.TickCount, -120) { RoutedEvent = System.Windows.Input.Mouse.PreviewMouseWheelEvent });
+                AssertTrue(geminiSecondaryPager.IsThirdSelected, "GeminiSecondaryCard wheel switches to Claude & GPT Weekly");
+                geminiSecondaryCard.RaiseEvent(new System.Windows.Input.MouseWheelEventArgs(System.Windows.Input.Mouse.PrimaryDevice, Environment.TickCount, -120) { RoutedEvent = System.Windows.Input.Mouse.PreviewMouseWheelEvent });
+                AssertTrue(geminiSecondaryPager.IsFirstSelected, "GeminiSecondaryCard wheel wraps back to Weekly");
+                geminiThird.Command.Execute(geminiThird.CommandParameter);
+                AssertTrue(geminiSecondaryPager.IsThirdSelected, "GeminiSecondaryCard third dot selects Claude & GPT Weekly");
+                geminiSecond.Command.Execute(geminiSecond.CommandParameter);
+                AssertTrue(geminiSecondaryPager.IsSecondSelected, "GeminiSecondaryCard second dot selects Claude & GPT Session");
+                geminiFirst.Command.Execute(geminiFirst.CommandParameter);
+                AssertTrue(geminiSecondaryPager.IsFirstSelected, "GeminiSecondaryCard first dot selects Weekly");
+
+                viewModel.UpdateGeminiDashboard(new GeminiUsageDashboard
                 {
-                    var indicators = FindNamedDescendant<System.Windows.Controls.StackPanel>(card, "PageIndicators");
-                    var first = FindNamedDescendant<System.Windows.Controls.Button>(card, "FirstPageButton");
-                    var second = FindNamedDescendant<System.Windows.Controls.Button>(card, "SecondPageButton");
-                    AssertEqual(System.Windows.Visibility.Visible, indicators.Visibility, $"{card.Name} shows its page dots");
-                    AssertEqual(2, indicators.Children.Count, $"{card.Name} has exactly two windows");
-                    AssertEqual("Session", first.ToolTip, $"{card.Name} first dot");
-                    AssertEqual("Weekly", second.ToolTip, $"{card.Name} second dot");
-                    AssertTrue(pager.IsFirstSelected, $"{card.Name} starts on Session");
-                    card.RaiseEvent(new System.Windows.Input.MouseWheelEventArgs(System.Windows.Input.Mouse.PrimaryDevice, Environment.TickCount, -120) { RoutedEvent = System.Windows.Input.Mouse.PreviewMouseWheelEvent });
-                    AssertTrue(pager.IsSecondSelected, $"{card.Name} wheel switches to Weekly");
-                    card.RaiseEvent(new System.Windows.Input.MouseWheelEventArgs(System.Windows.Input.Mouse.PrimaryDevice, Environment.TickCount, -120) { RoutedEvent = System.Windows.Input.Mouse.PreviewMouseWheelEvent });
-                    AssertTrue(pager.IsFirstSelected, $"{card.Name} wheel wraps to Session");
-                    second.Command.Execute(second.CommandParameter);
-                    AssertTrue(pager.IsSecondSelected, $"{card.Name} second dot selects Weekly");
-                    first.Command.Execute(first.CommandParameter);
-                    AssertTrue(pager.IsFirstSelected, $"{card.Name} first dot selects Session");
-                }
+                    Snapshot = new GeminiUsageSnapshot
+                    {
+                        UpdatedAt = geminiNow,
+                        GeminiFiveHour = new UsageLimit { Name = "session", WindowMinutes = 300, RemainingPercent = 90, UsedPercent = 10, ResetsAt = geminiNow.AddHours(3).ToUnixTimeSeconds() },
+                        PartnerFiveHour = new UsageLimit { Name = "partner_session", WindowMinutes = 300, RemainingPercent = 85, UsedPercent = 15, ResetsAt = geminiNow.AddHours(2).ToUnixTimeSeconds() },
+                        PartnerWeekly = new UsageLimit { Name = "partner_weekly", WindowMinutes = 10_080, RemainingPercent = 65, UsedPercent = 35, ResetsAt = geminiNow.AddDays(5).ToUnixTimeSeconds() },
+                        IsAvailable = true,
+                    },
+                    StatusMessage = string.Empty,
+                }, CreateTokenCostStatistics(12));
+                content.UpdateLayout();
+                AssertEqual(System.Windows.Visibility.Collapsed, geminiFirst.Visibility, "hidden Gemini Weekly hides its first dot");
+                AssertEqual(System.Windows.Visibility.Visible, geminiSecond.Visibility, "partner session dot stays visible when Gemini Weekly is missing");
+                AssertEqual(System.Windows.Visibility.Visible, geminiThird.Visibility, "partner weekly dot stays visible when Gemini Weekly is missing");
+                AssertTrue(geminiSecondaryPager.IsSecondSelected, "missing Gemini Weekly shifts selection to Claude & GPT Session");
 
                 DateTimeOffset openCodeNow = DateTimeOffset.Now;
                 viewModel.UpdateOpenCodeDashboard(new OpenCodeUsageDashboard
@@ -739,19 +763,34 @@ internal static class Program
                 AssertTrue(openCodeQuotaScrollViewer.ScrollableHeight == 0, $"OpenCode quota cards should not scroll, actual {openCodeQuotaScrollViewer.ScrollableHeight}");
                 AssertEqual(0d, openCodeQuotaScrollViewer.ViewportHeight - openCodeQuotaScrollViewer.ExtentHeight, "OpenCode quota cards should fill the reserved region");
                 System.Windows.Controls.Border openCodePrimaryCard = (System.Windows.Controls.Border)window.FindName("OpenCodePrimaryCard");
-                System.Windows.Controls.Border openCodeMonthlyCard = (System.Windows.Controls.Border)window.FindName("OpenCodeMonthlyCard");
+                System.Windows.Controls.Border openCodeSecondaryCard = (System.Windows.Controls.Border)window.FindName("OpenCodeSecondaryCard");
                 AssertEqual(codexPrimaryCard.ActualHeight, openCodePrimaryCard.ActualHeight, "OpenCode large card height");
-                AssertEqual(codexResetCreditsCard.ActualHeight, openCodeMonthlyCard.ActualHeight, "OpenCode small monthly card height");
+                AssertEqual(codexResetCreditsCard.ActualHeight, openCodeSecondaryCard.ActualHeight, "OpenCode small secondary card height");
                 AssertEqual("GO", viewModel.OpenCodePlanDisplay, "OpenCode subscription badge");
                 System.Windows.Controls.Grid openCodePageGrid = (System.Windows.Controls.Grid)window.FindName("OpenCodePageGrid");
                 System.Windows.Controls.ContentControl openCodeTokenCostDashboard = (System.Windows.Controls.ContentControl)window.FindName("OpenCodeTokenCostDashboard");
                 AssertTrue(ReferenceEquals(codexTokenCostDashboard.ContentTemplate, openCodeTokenCostDashboard.ContentTemplate), "Codex and OpenCode should share the token cost template");
                 AssertTrue(codexSectionHeights.SequenceEqual(openCodePageGrid.RowDefinitions.Select(row => row.ActualHeight)), "Codex and OpenCode section heights");
-                AssertTrue(viewModel.OpenCodeQuotaPager.IsFirstSelected, "OpenCode primary card starts on Session");
-                openCodePrimaryCard.RaiseEvent(new System.Windows.Input.MouseWheelEventArgs(System.Windows.Input.Mouse.PrimaryDevice, Environment.TickCount, -120) { RoutedEvent = System.Windows.Input.Mouse.PreviewMouseWheelEvent });
-                AssertTrue(viewModel.OpenCodeQuotaPager.IsSecondSelected, "mouse wheel switches OpenCode large card to Weekly");
-                openCodePrimaryCard.RaiseEvent(new System.Windows.Input.MouseWheelEventArgs(System.Windows.Input.Mouse.PrimaryDevice, Environment.TickCount, -120) { RoutedEvent = System.Windows.Input.Mouse.PreviewMouseWheelEvent });
-                AssertTrue(viewModel.OpenCodeQuotaPager.IsFirstSelected, "mouse wheel wraps OpenCode large card back to Session");
+                AssertTrue(ReferenceEquals(openCodePrimaryCard.DataContext, viewModel), "OpenCodePrimaryCard displays Session directly without a pager");
+                var openCodeIndicators = FindNamedDescendant<System.Windows.Controls.StackPanel>(openCodeSecondaryCard, "PageIndicators");
+                var openCodeFirst = FindNamedDescendant<System.Windows.Controls.Button>(openCodeSecondaryCard, "FirstPageButton");
+                var openCodeSecond = FindNamedDescendant<System.Windows.Controls.Button>(openCodeSecondaryCard, "SecondPageButton");
+                var openCodeThird = FindNamedDescendant<System.Windows.Controls.Button>(openCodeSecondaryCard, "ThirdPageButton");
+                AssertEqual(System.Windows.Visibility.Visible, openCodeIndicators.Visibility, "OpenCodeSecondaryCard shows its page dots");
+                AssertEqual(System.Windows.Visibility.Visible, openCodeFirst.Visibility, "OpenCodeSecondaryCard first dot visible");
+                AssertEqual(System.Windows.Visibility.Visible, openCodeSecond.Visibility, "OpenCodeSecondaryCard second dot visible");
+                AssertEqual(System.Windows.Visibility.Collapsed, openCodeThird.Visibility, "OpenCodeSecondaryCard hides unused third dot");
+                AssertEqual("Weekly", openCodeFirst.ToolTip, "OpenCodeSecondaryCard first dot");
+                AssertEqual("Monthly", openCodeSecond.ToolTip, "OpenCodeSecondaryCard second dot");
+                AssertTrue(viewModel.OpenCodeSecondaryQuotaPager.IsFirstSelected, "OpenCode secondary card starts on Weekly");
+                openCodeSecondaryCard.RaiseEvent(new System.Windows.Input.MouseWheelEventArgs(System.Windows.Input.Mouse.PrimaryDevice, Environment.TickCount, -120) { RoutedEvent = System.Windows.Input.Mouse.PreviewMouseWheelEvent });
+                AssertTrue(viewModel.OpenCodeSecondaryQuotaPager.IsSecondSelected, "mouse wheel switches OpenCode secondary card to Monthly");
+                openCodeSecondaryCard.RaiseEvent(new System.Windows.Input.MouseWheelEventArgs(System.Windows.Input.Mouse.PrimaryDevice, Environment.TickCount, -120) { RoutedEvent = System.Windows.Input.Mouse.PreviewMouseWheelEvent });
+                AssertTrue(viewModel.OpenCodeSecondaryQuotaPager.IsFirstSelected, "mouse wheel wraps OpenCode secondary card back to Weekly");
+                openCodeSecond.Command.Execute(openCodeSecond.CommandParameter);
+                AssertTrue(viewModel.OpenCodeSecondaryQuotaPager.IsSecondSelected, "OpenCode second dot selects Monthly");
+                openCodeFirst.Command.Execute(openCodeFirst.CommandParameter);
+                AssertTrue(viewModel.OpenCodeSecondaryQuotaPager.IsFirstSelected, "OpenCode first dot selects Weekly");
 
                 viewModel.ShowApi();
                 content.InvalidateMeasure();
