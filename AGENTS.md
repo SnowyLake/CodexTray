@@ -87,7 +87,7 @@
   - OpenCode 本地 Token Cost 统计所有通过 OpenCode 调用的模型 (不按 `providerID` 过滤), 在 SQLite 侧过滤并投影计费字段, 同时覆盖 v2 `session_message` (`assistant`/`compaction`), `event` (`session.usage.recorded` 压缩与标题生成, 同笔压缩只计一次) 与 v1 `message`/`part` (`step-finish` 配对父消息耗时), 过滤 v2/v1 分叉复制历史, 仅在取得有效用量或明确排除模型后按消息 `id` 去重, 且旧 Claude/Gemini 型号不通过自报费用绕过未定价规则; Codex, Grok 与 Gemini 本地日志各自隔离, **不得**读取 OpenCode 会话.
 - **Gemini, Antigravity 与本地日志**:
   - Gemini 的定时与手动额度刷新都使用官方 `agy` 的非交互式 `/usage`. 每次查询都会请求上游, 因此失败后定时刷新应退避, 手动刷新可立即重试.
-  - 仅映射明确识别且启用的 Gemini 与 Claude & GPT 五小时和每周窗口. 个人档位只取 ACP 认证响应中的套餐名. 额度响应没有账号标识, 因此徽章须保留自己的核验时间, 手动刷新可重新核验. 档位缺失或认证失败时保留本次有效额度.
+  - 仅映射明确识别且启用的 Gemini 与 Claude & GPT 五小时和每周窗口. 个人档位只取 ACP 认证响应中的套餐名. 额度响应没有账号标识, 因此徽章须保留自己的核验时间, 手动刷新可重新核验. 额度查询与 ACP 各自计时, 避免慢额度查询挤占认证时间. 仅缓存已确认的档位. 档位核验失败时保留本次有效额度, 下轮取得额度后重试.
   - Gemini 页面的 Token Cost 与 Session Logs 继续独立只读采集本机 Antigravity (含 T3 Code) 与 Gemini CLI 会话日志, 不依赖 `agy` 安装或登录状态. Codex, Grok 与 Gemini 均不读取 OpenCode 会话.
   - Gemini CLI 用量严格遵循官方定义: `input` 已含缓存, `tool` 另计普通输入, `output + thoughts` 为输出, **不要**根据 `total` 猜测反推. 恢复旧 `.json` 与同名 `.jsonl` 共存时只计 `.jsonl`.
   - Antigravity 日志缺少模型 ID 时, 仅只读同一数据根下的会话 SQLite 库做明确无冲突补读, **不**向库内写入也不凭空新增用量事件; 无法确认时保留 `Unknown` 且不估价.

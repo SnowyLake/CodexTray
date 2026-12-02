@@ -108,6 +108,11 @@ internal static class GeminiCliUsageTests
             CheckChildCreationBlocked();
             response = "Google AI Pro";
         }
+        if (response == "delayed-tier")
+        {
+            Thread.Sleep(TimeSpan.FromSeconds(7));
+            response = "Google AI Pro";
+        }
         bool slowExit = response == "hang-after-reply";
         if (slowExit)
         {
@@ -264,7 +269,7 @@ internal static class GeminiCliUsageTests
             await CheckCancellationAsync(collector, pidFile);
 
             File.Delete(pidFile);
-            GeminiUsageCollector slow = new(executable, TimeSpan.FromSeconds(2));
+            GeminiUsageCollector slow = new(executable, TimeSpan.FromSeconds(2), acpTimeout: TimeSpan.FromSeconds(2));
             Check((await slow.CollectDashboardAsync()).StatusMessage == "Usage timed out", "internal timeout is a sanitized failure");
             CheckChildExited(pidFile);
             File.WriteAllText(response, "signed-out-wait");
@@ -280,8 +285,12 @@ internal static class GeminiCliUsageTests
             Check(tierTimeout.Snapshot.SubscriptionTier == null && tierTimeout.Snapshot.IsAvailable, "tier timeout preserves valid quota from the same refresh");
             CheckChildExited(authPid);
             File.WriteAllText(acpResponse, "hang-after-reply");
-            Check((await slow.CollectDashboardAsync(forceRefresh: true)).Snapshot.SubscriptionTier?.Name == "Google AI Pro", "a slow ACP exit preserves the completed authentication reply");
+            Check((await slow.CollectDashboardAsync()).Snapshot.SubscriptionTier?.Name == "Google AI Pro", "the next ordinary refresh retries the timed-out tier and retains the reply despite a slow exit");
             CheckChildExited(authPid);
+
+            File.WriteAllText(acpResponse, "delayed-tier");
+            GeminiUsageCollector shortQuota = new(executable, TimeSpan.FromSeconds(2));
+            Check((await shortQuota.CollectDashboardAsync()).Snapshot.SubscriptionTier?.Name == "Google AI Pro", "a seven-second ACP reply succeeds independently of the two-second quota timeout");
         }
         finally
         {
