@@ -60,8 +60,8 @@
 
 - **Codex**: 需本机已登录 Codex. 展示计划档位, Session / Weekly 额度与 Resets 信息. 额度卡片可通过左下角页点或鼠标滚轮翻页 (Session 仅在有效时显示). 标题栏刷新按钮左侧可切换至 Session Logs.
 - **Grok**: 需本机已登录 Grok Build. 展示订阅名称 (旧档名统一对应为 The X Subscription 名称), Weekly 剩余额度, 重置时间与各产品使用占比 (悬停进度条可查看全部产品). 下方 Token Cost 同时汇总本机 Grok Build 与本机已登录的 Cursor 账本中的 Cursor / Grok API 用量; Session Logs 仅列出本机 Grok 记录.
-- **Gemini**: 请安装官方 Antigravity CLI (`agy`) 1.4.10 或更高版本, 并在终端登录订阅账号. 定时和手动刷新都会通过 `agy` 查询实时额度. 上方卡片显示 Gemini 的 `Session` (5 小时) 和 `Weekly`, 下方卡片显示 Claude & GPT 的相同两个窗口. 使用 `agy` 1.5.0 或更高版本时, 标题徽章可显示最近确认的个人订阅档位. 悬停可查看套餐全名和确认时间, 换号后点击 Gemini 页的刷新按钮即可重新确认. 无法确认套餐时显示 `UNKNOWN`. Token Cost 与 Session Logs 单独统计本机 Antigravity (含 T3 Code) 与 Gemini CLI 会话, 未安装或登录 `agy` 时仍可使用.
-- **OpenCode**: 自动读取本机 OpenCode 登录状态与本地会话记录. 上方大卡片切换 `Session` (5 小时) 与 `Weekly`, 下方小卡片展示 `Monthly`. 当本机未登录或已登录但未订阅 OpenCode Go 时, 订阅档位显示为 `FREE` 且三项额度均显示 `100%`. Token Cost 与 Session Logs 汇总通过 OpenCode 调用的全部模型用量 (各页面本地日志互相隔离, Codex, Grok 与 Gemini 不会读取 OpenCode 本地记录; 若在 OpenCode 中使用同一 Grok 账号的云端 `grok-api`, 该笔调用仍会出现在 Grok 的云端账本汇总中).
+- **Gemini**: 请安装官方 Antigravity CLI (`agy`) 1.4.10 或更高版本, 并在终端登录订阅账号. 定时和手动刷新都会通过 `agy` 查询实时额度. 上方卡片显示 Gemini 的 `Session` (5 小时), 下方卡片依次显示 Gemini 的 `Weekly` 与 Claude & GPT 的 `Session` 和 `Weekly`. 使用 `agy` 1.5.0 或更高版本时, 标题徽章可显示最近确认的个人订阅档位. 悬停可查看套餐全名和确认时间, 换号后点击 Gemini 页的刷新按钮即可重新确认. 套餐查询失败时, 徽章显示 `UNKNOWN`, 本轮额度仍可查看. 下次刷新取得额度后会自动重试套餐查询. Token Cost 与 Session Logs 单独统计本机 Antigravity (含 T3 Code) 与 Gemini CLI 会话, 未安装或登录 `agy` 时仍可使用.
+- **OpenCode**: 自动读取本机 OpenCode 登录状态与本地会话记录. 上方大卡片显示 `Session` (5 小时), 下方小卡片切换 `Weekly` 与 `Monthly`. 当本机未登录或已登录但未订阅 OpenCode Go 时, 订阅档位显示为 `FREE` 且三项额度均显示 `100%`. Token Cost 与 Session Logs 汇总通过 OpenCode 调用的全部模型用量 (各页面本地日志互相隔离, Codex, Grok 与 Gemini 不会读取 OpenCode 本地记录; 若在 OpenCode 中使用同一 Grok 账号的云端 `grok-api`, 该笔调用仍会出现在 Grok 的云端账本汇总中).
 - **APIs**: 管理自定义 API 余额/费用监控卡片.
 - **Settings**: 配置刷新间隔 (1 到 1440 分钟, 默认 1 分钟), 主题, 重置时间格式 (倒计时或具体时间), 开机自启, 可见页面 (`Visible pages`), 插件路径与更新检查. 隐藏某个页面后, 对应后台采集也会停止. `Advanced` 区域提供 `Copy diagnostics` (复制脱敏排查摘要) 与 `Restore last good settings` (恢复上一份有效配置).
 - **About**: 查看应用版本, 项目主页与许可证信息.

@@ -49,10 +49,24 @@ internal static class GeminiDashboardTests
             StatusMessage = string.Empty,
         });
         Check(vm.GeminiStatusTooltip == null, "successful Gemini refresh clears failure tooltip");
-        Check(vm.GeminiQuotaPager.IsSecondVisible && !vm.GeminiQuotaPager.HasMultiplePages && vm.GeminiWeeklyQuota.PercentText == "60%", "a lone Gemini weekly window opens directly");
-        Check(vm.GeminiPartnerQuotaPager.IsFirstVisible && !vm.GeminiPartnerQuotaPager.HasMultiplePages && vm.GeminiPartnerSessionQuota.PercentText == "40%", "a lone partner session opens directly");
+        Check(vm.GeminiSessionQuota.PercentText == "N/A", "missing Gemini session shows N/A on the large card");
+        Check(vm.GeminiSecondaryQuotaPager.IsFirstVisible && vm.GeminiSecondaryQuotaPager.HasMultiplePages && !vm.GeminiSecondaryQuotaPager.HasThirdPage && vm.GeminiWeeklyQuota.PercentText == "60%" && vm.GeminiPartnerSessionQuota.PercentText == "40%",
+            "secondary card shows Gemini weekly first and partner session second when partner weekly is absent");
+        vm.UpdateGeminiDashboard(new GeminiUsageDashboard
+        {
+            Snapshot = new GeminiUsageSnapshot
+            {
+                UpdatedAt = now,
+                IsAvailable = true,
+                PartnerFiveHour = new UsageLimit { WindowMinutes = 300, RemainingPercent = 40 },
+            },
+            StatusMessage = string.Empty,
+        });
+        Check(vm.GeminiSecondaryQuotaPager.IsSecondVisible && !vm.GeminiSecondaryQuotaPager.HasMultiplePages && vm.GeminiPartnerSessionQuota.PercentText == "40%",
+            "a lone partner session opens directly on the secondary card");
         vm.UpdateGeminiDashboard(GeminiUsageDashboard.Empty);
-        Check(vm.GeminiWeeklyQuota.PercentText == "N/A" && vm.GeminiPartnerSessionQuota.PercentText == "N/A", "unavailable quotas clear previously visible windows");
+        Check(vm.GeminiSessionQuota.PercentText == "N/A" && vm.GeminiWeeklyQuota.PercentText == "N/A" && vm.GeminiPartnerSessionQuota.PercentText == "N/A" && vm.GeminiPartnerWeeklyQuota.PercentText == "N/A",
+            "unavailable quotas clear previously visible windows");
     }
 
     private static void CheckManualRefreshPageTracking()

@@ -5,10 +5,10 @@ namespace CodexTray.Core;
 
 public sealed partial class GeminiUsageCollector
 {
-    private static async Task<string?> TryReadAcpTierAsync(string executable, CancellationToken cancellationToken)
+    private async Task<string?> TryReadAcpTierAsync(string executable, CancellationToken cancellationToken)
     {
         using CancellationTokenSource deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        deadline.CancelAfter(TimeSpan.FromSeconds(6));
+        deadline.CancelAfter(m_AcpTimeout);
         try
         {
             var result = await RunCliAsync(executable, "acp --stdio --disable-telemetry --include-default-customizations=false --log-file NUL", ReadTierAsync, deadline.Token).ConfigureAwait(false);

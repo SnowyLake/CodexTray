@@ -48,7 +48,8 @@ public sealed partial class GeminiUsageCollector
     private static readonly TimeSpan s_TierRefreshInterval = TimeSpan.FromMinutes(30);
     private static readonly TimeSpan[] s_BackoffSteps = [TimeSpan.FromMinutes(2), TimeSpan.FromMinutes(5), TimeSpan.FromMinutes(15)];
     private readonly string? m_ExecutablePath;
-    private readonly TimeSpan m_Timeout;
+    private readonly TimeSpan m_UsageTimeout;
+    private readonly TimeSpan m_AcpTimeout;
     private readonly Func<DateTimeOffset> m_NowProvider;
     private volatile RefreshState m_State = new();
 
@@ -56,10 +57,11 @@ public sealed partial class GeminiUsageCollector
     {
     }
 
-    internal GeminiUsageCollector(string? executablePath, TimeSpan timeout, Func<DateTimeOffset>? nowProvider = null)
+    internal GeminiUsageCollector(string? executablePath, TimeSpan usageTimeout, Func<DateTimeOffset>? nowProvider = null, TimeSpan? acpTimeout = null)
     {
         m_ExecutablePath = executablePath;
-        m_Timeout = timeout;
+        m_UsageTimeout = usageTimeout;
+        m_AcpTimeout = acpTimeout ?? TimeSpan.FromSeconds(30);
         m_NowProvider = nowProvider ?? (() => DateTimeOffset.Now);
     }
 
@@ -75,13 +77,11 @@ public sealed partial class GeminiUsageCollector
             return state.Failure;
         }
 
-        using CancellationTokenSource deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        deadline.CancelAfter(m_Timeout);
         GeminiUsageDashboard result;
         try
         {
             string? executable = m_ExecutablePath ?? FindExecutable();
-            result = executable == null ? Unavailable("Install Antigravity CLI") : await QueryAsync(executable, useAbsoluteResetTime, state, forceRefresh, deadline.Token).ConfigureAwait(false);
+            result = executable == null ? Unavailable("Install Antigravity CLI") : await QueryAsync(executable, useAbsoluteResetTime, state, forceRefresh, cancellationToken).ConfigureAwait(false);
         }
         catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
         {
@@ -113,7 +113,6 @@ public sealed partial class GeminiUsageCollector
         else
         {
             state.SubscriptionTier = null;
-            state.NextTierCheck = default;
             state.Failure = result;
             state.RetryAt = m_NowProvider() + s_BackoffSteps[state.Step];
             state.Step = Math.Min(state.Step + 1, s_BackoffSteps.Length - 1);
@@ -148,17 +147,24 @@ public sealed partial class GeminiUsageCollector
         // WHY: Keep the verified image through both launches so an upgrade or downgrade between /usage and ACP takes effect on the next refresh.
         using SafeFileHandle image = File.OpenHandle(executable, FileMode.Open, FileAccess.Read, FileShare.Read);
         executable = GetImagePath(image);
-        Version? installed = await ReadVersionAsync(executable, image, state, cancellationToken).ConfigureAwait(false);
-        if (installed == null || installed < s_MinimumVersion)
+        Version? installed;
+        CliOutput usage;
+        int exitCode;
+        using (CancellationTokenSource usageDeadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken))
         {
-            return Unavailable("Update Antigravity CLI");
-        }
+            usageDeadline.CancelAfter(m_UsageTimeout);
+            installed = await ReadVersionAsync(executable, image, state, usageDeadline.Token).ConfigureAwait(false);
+            if (installed == null || installed < s_MinimumVersion)
+            {
+                return Unavailable("Update Antigravity CLI");
+            }
 
-        const string usageArguments = """-p /usage --output-format json --settings {\"disableSlashCommands\":false} --log-file NUL""";
-        var (usage, exitCode) = await RunCliAsync(executable, usageArguments, ReadCommandOutputAsync, cancellationToken).ConfigureAwait(false);
-        if (exitCode != 0 || cancellationToken.IsCancellationRequested)
-        {
-            return Unavailable(ClassifyCommandFailure(exitCode, usage.Output, usage.Error, cancellationToken.IsCancellationRequested));
+            const string usageArguments = """-p /usage --output-format json --settings {\"disableSlashCommands\":false} --log-file NUL""";
+            (usage, exitCode) = await RunCliAsync(executable, usageArguments, ReadCommandOutputAsync, usageDeadline.Token).ConfigureAwait(false);
+            if (exitCode != 0 || usageDeadline.IsCancellationRequested)
+            {
+                return Unavailable(ClassifyCommandFailure(exitCode, usage.Output, usage.Error, usageDeadline.IsCancellationRequested));
+            }
         }
         using JsonDocument document = JsonDocument.Parse(usage.Output);
         JsonElement root = document.RootElement;
@@ -226,15 +232,13 @@ public sealed partial class GeminiUsageCollector
         if (installed < s_MinimumAcpVersion)
         {
             state.SubscriptionTier = null;
-            state.NextTierCheck = default;
         }
-        else if (forceRefresh || now >= state.NextTierCheck)
+        else if (forceRefresh || state.SubscriptionTier == null || now - state.SubscriptionTier.CheckedAt >= s_TierRefreshInterval)
         {
             // WHY: /usage has no account or tier field. Keep the separate authentication timestamp and let a manual refresh recheck after a switch.
             string? name = await TryReadAcpTierAsync(executable, cancellationToken).ConfigureAwait(false);
-            DateTimeOffset checkedAt = m_NowProvider();
-            state.SubscriptionTier = name == null ? null : new GeminiSubscriptionTier(name, checkedAt);
-            state.NextTierCheck = checkedAt + s_TierRefreshInterval;
+            cancellationToken.ThrowIfCancellationRequested();
+            state.SubscriptionTier = name == null ? null : new GeminiSubscriptionTier(name, m_NowProvider());
         }
 
         return new GeminiUsageDashboard
@@ -268,7 +272,6 @@ public sealed partial class GeminiUsageCollector
             }
             state.VersionCache = null;
             state.SubscriptionTier = null;
-            state.NextTierCheck = default;
         }
 
         var (reply, exitCode) = await RunCliAsync(executable, "--version", ReadCommandOutputAsync, token).ConfigureAwait(false);
@@ -328,7 +331,6 @@ public sealed partial class GeminiUsageCollector
         public DateTimeOffset RetryAt;
         public int Step;
         public GeminiSubscriptionTier? SubscriptionTier;
-        public DateTimeOffset NextTierCheck;
     }
 
     /// <summary>
