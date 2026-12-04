@@ -450,10 +450,11 @@ public sealed partial class TokenCostCollector
                     json_extract(m.data, '$.tokens.reasoning'),
                     json_extract(m.data, '$.tokens.cache.read'),
                     json_extract(m.data, '$.tokens.cache.write'),
-                    json_extract(m.data, '$.cost'),
+                    CASE WHEN json_type(m.data, '$.cost') IN ('integer', 'real') THEN json_extract(m.data, '$.cost') END,
                     json_extract(m.data, '$.time.created'),
                     json_extract(m.data, '$.time.streamed'),
-                    json_extract(m.data, '$.time.completed')
+                    json_extract(m.data, '$.time.completed'),
+                    COALESCE(json_extract(m.data, '$.model.providerID'), json_extract(m.data, '$.providerID'))
                 FROM session_message AS m
                 {(joinSessionV2 ? "LEFT JOIN session_v2 AS s ON s.id = m.session_id" : string.Empty)}
                 WHERE m.type IN ('assistant', 'compaction')
@@ -469,7 +470,7 @@ public sealed partial class TokenCostCollector
                 string messageType = ReadOptionalSqliteString(reader, 2);
                 OpenCodeProjectedRow projected = ReadOpenCodeProjectedRow(reader, fallbackCreatedOrdinal: 3, modelOrdinal: 4);
 
-                if (TryBuildOpenCodeUsageEvent(projected, fallbackModel: null, pricing, out CachedUsageEvent usageEvent, out bool isExcludedModel))
+                if (TryBuildOpenCodeUsageEvent(projected, fallbackModel: null, pricing, singleRequest: true, out CachedUsageEvent usageEvent, out bool isExcludedModel))
                 {
                     if (id.Length > 0)
                     {
@@ -514,10 +515,11 @@ public sealed partial class TokenCostCollector
                     json_extract(e.data, '$.tokens.reasoning'),
                     json_extract(e.data, '$.tokens.cache.read'),
                     json_extract(e.data, '$.tokens.cache.write'),
-                    json_extract(e.data, '$.cost'),
+                    CASE WHEN json_type(e.data, '$.cost') IN ('integer', 'real') THEN json_extract(e.data, '$.cost') END,
                     json_extract(e.data, '$.time.created'),
                     json_extract(e.data, '$.time.streamed'),
-                    json_extract(e.data, '$.time.completed')
+                    json_extract(e.data, '$.time.completed'),
+                    COALESCE(json_extract(e.data, '$.model.providerID'), json_extract(e.data, '$.providerID'))
                 FROM event AS e
                 {(hasSessionV2Fork ? "LEFT JOIN session_v2 AS s ON s.id = e.aggregate_id" : string.Empty)}
                 WHERE (e.type = 'session.usage.recorded' OR e.type LIKE 'session.usage.recorded.%')
@@ -539,7 +541,7 @@ public sealed partial class TokenCostCollector
                     continue;
                 }
 
-                if (TryBuildOpenCodeUsageEvent(projected, fallbackModel: "unknown", pricing, out CachedUsageEvent eventUsage, out _))
+                if (TryBuildOpenCodeUsageEvent(projected, fallbackModel: "unknown", pricing, singleRequest: source is "compaction" or "title", out CachedUsageEvent eventUsage, out _))
                 {
                     events.Add(eventUsage);
                 }
@@ -565,10 +567,11 @@ public sealed partial class TokenCostCollector
                         json_extract(m.data, '$.tokens.reasoning'),
                         json_extract(m.data, '$.tokens.cache.read'),
                         json_extract(m.data, '$.tokens.cache.write'),
-                        json_extract(m.data, '$.cost'),
+                        CASE WHEN json_type(m.data, '$.cost') IN ('integer', 'real') THEN json_extract(m.data, '$.cost') END,
                         json_extract(m.data, '$.time.created'),
                         json_extract(m.data, '$.time.streamed'),
-                        json_extract(m.data, '$.time.completed')
+                        json_extract(m.data, '$.time.completed'),
+                        COALESCE(json_extract(m.data, '$.model.providerID'), json_extract(m.data, '$.providerID'))
                     FROM message AS m
                     {(joinSessionV1 ? "LEFT JOIN session AS s ON s.id = m.session_id" : string.Empty)}
                     WHERE json_valid(m.data)
@@ -611,10 +614,11 @@ public sealed partial class TokenCostCollector
                         json_extract(p.data, '$.tokens.reasoning'),
                         json_extract(p.data, '$.tokens.cache.read'),
                         json_extract(p.data, '$.tokens.cache.write'),
-                        json_extract(p.data, '$.cost'),
+                        CASE WHEN json_type(p.data, '$.cost') IN ('integer', 'real') THEN json_extract(p.data, '$.cost') END,
                         json_extract(p.data, '$.time.created'),
                         json_extract(p.data, '$.time.streamed'),
-                        json_extract(p.data, '$.time.completed')
+                        json_extract(p.data, '$.time.completed'),
+                        COALESCE(json_extract(p.data, '$.model.providerID'), json_extract(p.data, '$.providerID'), json_extract(m.data, '$.model.providerID'), json_extract(m.data, '$.providerID'))
                     FROM part AS p
                     JOIN message AS m ON m.id = p.message_id
                     {(joinSessionV1 ? "LEFT JOIN session AS s ON s.id = m.session_id" : string.Empty)}
@@ -666,7 +670,7 @@ public sealed partial class TokenCostCollector
                     continue;
                 }
 
-                if (TryBuildOpenCodeUsageEvent(legacyMessage, fallbackModel: null, pricing, out CachedUsageEvent messageEvent, out _))
+                if (TryBuildOpenCodeUsageEvent(legacyMessage, fallbackModel: null, pricing, singleRequest: false, out CachedUsageEvent messageEvent, out _))
                 {
                     events.Add(messageEvent);
                 }
@@ -675,7 +679,7 @@ public sealed partial class TokenCostCollector
             foreach (OpenCodeProjectedRow legacyMessage in unkeyedLegacyMessages)
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                if (TryBuildOpenCodeUsageEvent(legacyMessage, fallbackModel: null, pricing, out CachedUsageEvent messageEvent, out _))
+                if (TryBuildOpenCodeUsageEvent(legacyMessage, fallbackModel: null, pricing, singleRequest: false, out CachedUsageEvent messageEvent, out _))
                 {
                     events.Add(messageEvent);
                 }
@@ -697,7 +701,7 @@ public sealed partial class TokenCostCollector
 
         foreach (OpenCodeProjectedRow part in parts)
         {
-            if (!TryBuildOpenCodeUsageEvent(part, fallbackModel: parentModel, pricing, out CachedUsageEvent partEvent, out _))
+            if (!TryBuildOpenCodeUsageEvent(part, fallbackModel: parentModel, pricing, singleRequest: true, out CachedUsageEvent partEvent, out _))
             {
                 continue;
             }
@@ -822,12 +826,13 @@ public sealed partial class TokenCostCollector
         long reasoning = ReadSqliteInt64(reader, modelOrdinal + 3);
         long cacheRead = ReadSqliteInt64(reader, modelOrdinal + 4);
         long cacheWrite = ReadSqliteInt64(reader, modelOrdinal + 5);
-        decimal? reportedCost = ReadSqlitePositiveCost(reader, modelOrdinal + 6);
+        decimal? reportedCost = ReadSqliteCost(reader, modelOrdinal + 6);
         long dataCreatedMs = ReadSqliteInt64(reader, modelOrdinal + 7);
         long dataStreamedMs = ReadSqliteInt64(reader, modelOrdinal + 8);
         long dataCompletedMs = ReadSqliteInt64(reader, modelOrdinal + 9);
         return new OpenCodeProjectedRow(
             rawModel,
+            ReadOptionalSqliteString(reader, modelOrdinal + 10),
             input,
             output,
             reasoning,
@@ -868,7 +873,7 @@ public sealed partial class TokenCostCollector
         };
     }
 
-    private static decimal? ReadSqlitePositiveCost(SqliteDataReader reader, int ordinal)
+    private static decimal? ReadSqliteCost(SqliteDataReader reader, int ordinal)
     {
         if (reader.IsDBNull(ordinal))
         {
@@ -883,7 +888,7 @@ public sealed partial class TokenCostCollector
             int smallInt => smallInt,
             _ => double.NaN,
         };
-        return double.IsFinite(rawCost) && rawCost > 0 && rawCost < (double)decimal.MaxValue
+        return double.IsFinite(rawCost) && rawCost >= 0 && rawCost < (double)decimal.MaxValue
             ? (decimal)rawCost
             : null;
     }
@@ -969,15 +974,17 @@ public sealed partial class TokenCostCollector
                 costElement.ValueKind == JsonValueKind.Number &&
                 costElement.TryGetDouble(out double rawCost) &&
                 double.IsFinite(rawCost) &&
-                rawCost > 0 &&
+                rawCost >= 0 &&
                 rawCost < (double)decimal.MaxValue)
             {
                 reportedCost = (decimal)rawCost;
             }
 
+            string provider = GetString(GetObject(root, "model"), "providerID");
             JsonElement time = GetObject(root, "time");
             OpenCodeProjectedRow projected = new(
                 ReadOpenCodeModel(root),
+                provider.Length > 0 ? provider : GetString(root, "providerID"),
                 GetInt64(tokens, "input"),
                 GetInt64(tokens, "output"),
                 GetInt64(tokens, "reasoning"),
@@ -988,7 +995,7 @@ public sealed partial class TokenCostCollector
                 GetInt64(time, "created"),
                 GetInt64(time, "streamed"),
                 GetInt64(time, "completed"));
-            return TryBuildOpenCodeUsageEvent(projected, fallbackModel, pricing, out usageEvent, out _);
+            return TryBuildOpenCodeUsageEvent(projected, fallbackModel, pricing, singleRequest: false, out usageEvent, out _);
         }
         catch (Exception exception) when (exception is JsonException or ArgumentOutOfRangeException or OverflowException)
         {
@@ -1000,6 +1007,7 @@ public sealed partial class TokenCostCollector
         OpenCodeProjectedRow row,
         string? fallbackModel,
         Dictionary<string, ModelPricing> pricing,
+        bool singleRequest,
         out CachedUsageEvent usageEvent,
         out bool isExcludedModel)
     {
@@ -1024,8 +1032,9 @@ public sealed partial class TokenCostCollector
             long cacheableInput = checked(row.Input + row.CacheRead + row.CacheWrite);
             long totalOutput = checked(row.Output + row.Reasoning);
             TokenCounts counts = new(cacheableInput, row.CacheRead, totalOutput);
-            decimal? effectiveReportedCost = IsUnpricedLegacyModel(model) ? null : row.ReportedCost;
-            if (!counts.HasUsage && !effectiveReportedCost.HasValue)
+            bool freeGatewayModel = (row.Provider is "opencode" or "opencode-go") && rawModel.EndsWith("-free", StringComparison.Ordinal);
+            decimal? effectiveReportedCost = !IsUnpricedLegacyModel(model) && (row.ReportedCost > 0 || freeGatewayModel) ? row.ReportedCost : null;
+            if (!counts.HasUsage && effectiveReportedCost is null or 0)
             {
                 return false;
             }
@@ -1045,7 +1054,7 @@ public sealed partial class TokenCostCollector
                 TryPairEstimatedSpeed(totalOutput, endMs - createdMs, out timedOutputTokens, out timedDurationMilliseconds);
             }
 
-            decimal? localCost = counts.HasUsage ? CalculateCost(pricing, model, counts, timestamp) : null;
+            decimal? localCost = counts.HasUsage ? CalculateCost(pricing, model, counts, timestamp, allowLongContext: singleRequest, cacheWrite: row.CacheWrite) : null;
             decimal? costUsd = localCost ?? effectiveReportedCost;
             usageEvent = new CachedUsageEvent(
                 timestamp,
@@ -1133,6 +1142,7 @@ public sealed partial class TokenCostCollector
 
     private readonly record struct OpenCodeProjectedRow(
         string RawModel,
+        string Provider,
         long Input,
         long Output,
         long Reasoning,
@@ -1195,6 +1205,7 @@ public sealed partial class TokenCostCollector
         }
 
         (List<CachedUsageEvent> events, bool cacheable) = parseEvents();
+        events.RemoveAll(usage => usage.Model.Trim() is "" or "unknown");
         if (cacheable && fingerprints.Length > 0 && fingerprints.AsSpan().SequenceEqual(GetGeminiFingerprints(path, database)))
         {
             m_GeminiFileUsageCache[path] = new CachedFileUsage
@@ -1409,7 +1420,8 @@ public sealed partial class TokenCostCollector
                 bool isModelResponse = string.Equals(stepType, "PLANNER_RESPONSE", StringComparison.OrdinalIgnoreCase)
                     || (string.Equals(source, "MODEL", StringComparison.OrdinalIgnoreCase)
                         && (root.TryGetProperty("output_tokens", out _) || root.TryGetProperty("input_tokens", out _)));
-                if (!isModelResponse || !hasTimestamp)
+                bool isCheckpoint = string.Equals(stepType, "CHECKPOINT", StringComparison.OrdinalIgnoreCase) && string.Equals(source, "SYSTEM", StringComparison.OrdinalIgnoreCase);
+                if (!(isModelResponse || isCheckpoint) || !hasTimestamp)
                 {
                     continue;
                 }
@@ -1428,7 +1440,7 @@ public sealed partial class TokenCostCollector
                 {
                     rawModel = "unknown";
                     long step = GetInt64(root, "step_index", -1);
-                    if (database != null && step >= 0)
+                    if (!isCheckpoint && database != null && step >= 0)
                     {
                         if (!attemptedLookup)
                         {
@@ -1455,7 +1467,7 @@ public sealed partial class TokenCostCollector
                 bool hasToolCalls = root.TryGetProperty("tool_calls", out JsonElement toolCalls)
                     && toolCalls.ValueKind == JsonValueKind.Array
                     && toolCalls.GetArrayLength() > 0;
-                if (hasToolCalls && output >= EstimatedSpeedMinOutputTokens)
+                if (isModelResponse && hasToolCalls && output >= EstimatedSpeedMinOutputTokens)
                 {
                     pendingTimingIndex = events.Count - 1;
                     pendingStartTime = timestamp;
@@ -2233,7 +2245,8 @@ public sealed partial class TokenCostCollector
         TokenCounts counts,
         DateTimeOffset timestamp,
         CodexServiceTier serviceTier = CodexServiceTier.Standard,
-        bool allowLongContext = false)
+        bool allowLongContext = false,
+        long cacheWrite = 0)
     {
         if (!TryFindPricing(pricing, model, out ModelPricing modelPricing))
         {
@@ -2242,8 +2255,8 @@ public sealed partial class TokenCostCollector
 
         RateTier rate = ResolveRateTier(modelPricing, counts.Input, timestamp, serviceTier, allowLongContext);
         long cached = Math.Min(counts.CachedInput, counts.Input);
-        long freshInput = counts.Input - cached;
-        return (freshInput * rate.Input + cached * rate.CachedInput + counts.Output * rate.Output) / 1_000_000m;
+        long freshInput = counts.Input - cached - cacheWrite;
+        return (freshInput * rate.Input + cached * rate.CachedInput + cacheWrite * rate.CacheWrite + counts.Output * rate.Output) / 1_000_000m;
     }
 
     private static RateTier ResolveRateTier(
@@ -2289,7 +2302,7 @@ public sealed partial class TokenCostCollector
         if (value.ValueKind == JsonValueKind.Object && TryGetDecimalProperty(value, "input", out decimal input) &&
             TryGetDecimalProperty(value, "cachedInput", out decimal cached) && TryGetDecimalProperty(value, "output", out decimal output))
         {
-            return new RateTier(input, cached, output);
+            return new RateTier(input, cached, output, TryGetDecimalProperty(value, "cacheWrite", out decimal write) ? write : input);
         }
         return null;
     }
@@ -2725,7 +2738,7 @@ public sealed partial class TokenCostCollector
         public required List<CachedUsageEvent> Events { get; init; }
     }
 
-    private readonly record struct RateTier(decimal Input, decimal CachedInput, decimal Output);
+    private readonly record struct RateTier(decimal Input, decimal CachedInput, decimal Output, decimal CacheWrite);
 
     private readonly record struct LongContextPricing(long Threshold, RateTier Standard, RateTier? Fast, RateTier? Ultrafast);
 

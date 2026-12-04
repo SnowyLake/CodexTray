@@ -28,7 +28,7 @@ internal static class AntigravityTranscriptModelTests
         })));
         TokenCostCollector collector = new(Path.Combine(AppContext.BaseDirectory, "Resources", "model-pricing.json"));
         TokenCostStatistics before = collector.CollectGemini(temp.Path, asOf);
-        Check(before.SessionLogs.Count(row => row.Model == "unknown") == 6, "missing database keeps unknown models");
+        Check(before.SessionLogs.Count == 1 && before.Lifetime.TotalTokens == 150, "only the transcript with an explicit model counts before the database arrives");
 
         string conversations = Path.Combine(agy, "conversations");
         Directory.CreateDirectory(conversations);
@@ -65,8 +65,8 @@ internal static class AntigravityTranscriptModelTests
         }
 
         TokenCostStatistics after = collector.CollectGemini(temp.Path, asOf);
-        Check(after.SessionLogs.Count == 7 && after.Lifetime.TotalTokens == before.Lifetime.TotalTokens, "database contributes model IDs without adding usage");
-        Check(after.SessionLogs.Count(row => row.Model == "unknown") == 4 && after.Lifetime.HasUnpricedUsage, "conflicts, stale steps and different response IDs stay unknown");
+        Check(after.SessionLogs.Count == 3 && after.Lifetime.TotalTokens == 450, "two verified models make their transcript usage count exactly once");
+        Check(!after.Lifetime.HasUnpricedUsage, "unresolved steps do not mark the remaining usage unpriced");
         Check(after.SessionLogs.Single(row => row.Model == "gemini-4-hydrogen").CostUsd == 0.00030225m, "recovered Hydrogen ID is priced");
         Check(after.SessionLogs.Single(row => row.Model == "gemini-3.8-flash").CostUsd == 0.0003045m, "recovered Flash backend ID uses the public model and price");
         Check(after.SessionLogs.Count(row => row.Model == "gemini-4-carbon") == 1, "transcript model takes precedence");
@@ -74,7 +74,7 @@ internal static class AntigravityTranscriptModelTests
         command.CommandText = "DELETE FROM gen_metadata WHERE idx = 22";
         command.ExecuteNonQuery();
         TokenCostStatistics afterWalChange = collector.CollectGemini(temp.Path, asOf);
-        Check(afterWalChange.SessionLogs.Count(row => row.Model == "unknown") == 5, "a database WAL update invalidates cached transcript models");
+        Check(afterWalChange.SessionLogs.Count == 2 && afterWalChange.Lifetime.TotalTokens == 300, "removing a verified model in the WAL excludes its usage on the next collection");
         return Task.CompletedTask;
     }
 

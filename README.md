@@ -83,8 +83,10 @@ Codex, Grok, Gemini 与 OpenCode 页面均提供按时段汇总的 token 用量,
 | --- | --- | --- |
 | Codex | 本机 Codex 会话日志 (含压缩后的 `.jsonl.zst`) | 按本地 `Resources/model-pricing.json` 估算 API 等价成本 (结合服务档位与长上下文阶梯), 不代表订阅实付 |
 | Grok | 本机 Grok Build 会话 + 本机已登录 Cursor 账本中的 Cursor / Grok API 用量 | 本机记录优先使用会话自报费用, 缺失或不完整时按本地价格表回算; 云端部分按本地价格表估算并相加 |
-| Gemini | 本机 Antigravity (含 T3 Code) 与 Gemini CLI 会话日志 | 按本地 `Resources/model-pricing.json` 估算 API 等价成本, 不代表订阅实付 |
-| OpenCode | 本机 OpenCode 本地数据库与历史会话中的全部调用模型 | 优先按本地 `Resources/model-pricing.json` 估算; 未收录模型回退使用 OpenCode 自报费用 |
+| Gemini | 本机 Antigravity (含 T3 Code) 与 Gemini CLI 会话日志 | 只统计能确认模型的用量, 包括有模型记录的 Antigravity 系统检查点. 有本地定价时估算 API 等价成本 |
+| OpenCode | 本机 OpenCode 本地数据库与历史会话中的全部调用模型 | 优先按本地价格表估算. 未收录模型可采用自报的正数费用, 官方网关明确报零的免费型号计为 $0 |
+
+OpenCode 按单次请求的输入量匹配长上下文阶梯. 只有整条消息合计的旧记录按基础价估算. Claude 缓存写入按 5 分钟费率估算, 其他未配置写入价的模型按普通输入价估算.
 
 本地价格表采用当前生效的官方公开 API 标准与档位费率估算 (支持 Codex 服务档位与长上下文阶梯, 对 GPT-6.2 Ultrafast 等官方分阶段费率采用当前有效 API 费率), 不包含 Batch/Flex 折扣, 账号优惠券, 缓存存储或独立工具费用, 历史用量会按当前价格表重算, 不可用于核对历史账单.
 

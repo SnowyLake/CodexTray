@@ -5558,6 +5558,7 @@ internal static class Program
         AssertEqual(withSnapshot.Today.TotalTokens, collector.CollectGemini(temp.Path, asOf).Today.TotalTokens, "unchanged Gemini files replay cached usage");
         File.WriteAllText(Path.Combine(cliDir, "session-legacy-models.json"), """
             {"messages":[
+                {"id":"unknown","type":"gemini","model":"UNKNOWN","timestamp":"2026-11-16T13:00:00+08:00","tokens":{"input":300}},
                 {"id":"old-gemini","type":"gemini","model":"gemini-3-pro-preview","timestamp":"2026-11-16T13:00:00+08:00","tokens":{"input":100,"output":50}},
                 {"id":"old-claude","type":"gemini","model":"claude-opus-4-5-thinking","timestamp":"2026-11-16T13:00:00+08:00","tokens":{"input":100,"output":50}}
             ]}
@@ -5614,12 +5615,21 @@ internal static class Program
 
         TokenCostCollector collector = new(FindRepositoryFile(Path.Combine("Resources", "model-pricing.json")));
         AssertEqual(660L, collector.CollectGemini(geminiHome, temp.Path, asOf).LastTwentyFourHours.TotalTokens, "standalone Agy and the first T3 profile count");
-        WriteTranscript(secondAcp, Guid.NewGuid(), 400);
+        string checkpointTranscript = WriteTranscript(secondAcp, Guid.NewGuid(), 400);
         TokenCostStatistics stats = collector.CollectGemini(geminiHome, temp.Path, asOf);
         AssertEqual(1080L, stats.LastTwentyFourHours.TotalTokens, "standalone Agy and both T3 profiles count without replaying the copied session");
         AssertEqual(4, stats.SessionLogs.Count, "the newer transcript retains its extra response without duplicating the older copy");
         AssertEqual(0.0042m, stats.LastTwentyFourHours.CostUsd, "T3 transcripts use the existing model prices");
         AssertEqual(stats.LastTwentyFourHours.TotalTokens, collector.CollectGemini(geminiHome, temp.Path, asOf).LastTwentyFourHours.TotalTokens, "deduplication also applies on cache hits");
+
+        File.AppendAllLines(checkpointTranscript, [
+            JsonSerializer.Serialize(new { type = "CHECKPOINT", source = "SYSTEM", created_at = asOf, input_tokens = 700, cache_read_tokens = 300, output_tokens = 250 }),
+            JsonSerializer.Serialize(new { type = "CHECKPOINT", source = "SYSTEM", model = "gemini-4-neon-high", created_at = asOf, input_tokens = 30 }),
+        ]);
+        TokenCostStatistics withCheckpoint = collector.CollectGemini(geminiHome, temp.Path, asOf);
+        AssertEqual(1110L, withCheckpoint.LastTwentyFourHours.TotalTokens, "only the checkpoint with a known model contributes tokens");
+        AssertEqual(5, withCheckpoint.SessionLogs.Count, "only the checkpoint with a known model adds a session log");
+        AssertTrue(withCheckpoint.Models.All(item => item.Model != "unknown") && !withCheckpoint.Lifetime.HasUnpricedUsage, "model-less checkpoints are excluded before aggregation");
         return Task.CompletedTask;
 
         string WriteTranscript(string dataRoot, Guid session, params int[] inputs)
