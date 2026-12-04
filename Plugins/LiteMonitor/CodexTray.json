@@ -2,7 +2,7 @@
   "id": "CodexTray",
   "meta": {
     "name": "CodexTray",
-    "version": "6.5.4",
+    "version": "6.5.5",
     "author": "SnowyLake",
     "description": "显示 Codex, Grok, Gemini 和 OpenCode 的剩余额度百分比"
   },
