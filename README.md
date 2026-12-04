@@ -81,12 +81,14 @@ Codex, Grok, Gemini 与 OpenCode 页面均提供按时段汇总的 token 用量,
 
 | 页面 | 数据来源 | 费用口径 |
 | --- | --- | --- |
-| Codex | 本机 Codex 会话日志 (含压缩后的 `.jsonl.zst`) | 按本地 `Resources/model-pricing.json` 估算 API 等价成本, 不代表订阅实付 |
+| Codex | 本机 Codex 会话日志 (含压缩后的 `.jsonl.zst`) | 按本地 `Resources/model-pricing.json` 估算 API 等价成本 (结合服务档位与长上下文阶梯), 不代表订阅实付 |
 | Grok | 本机 Grok Build 会话 + 本机已登录 Cursor 账本中的 Cursor / Grok API 用量 | 本机记录优先使用会话自报费用, 缺失或不完整时按本地价格表回算; 云端部分按本地价格表估算并相加 |
-| Gemini | 本机 Antigravity (含 T3 Code) 与 Gemini CLI 会话日志 | 按本地 `Resources/model-pricing.json` 估算 API 等价成本, 不代表订阅实付 |
-| OpenCode | 本机 OpenCode 本地数据库与历史会话中的全部调用模型 | 优先按本地 `Resources/model-pricing.json` 估算; 未收录模型回退使用 OpenCode 自报费用 |
+| Gemini | 本机 Antigravity (含 T3 Code) 与 Gemini CLI 会话日志 | 只统计能确认模型的用量, 包括有模型记录的 Antigravity 系统检查点. 有本地定价时估算 API 等价成本 |
+| OpenCode | 本机 OpenCode 本地数据库与历史会话中的全部调用模型 | 优先按本地价格表估算. 未收录模型可采用自报的正数费用, 官方网关明确报零的免费型号计为 $0 |
 
-本地价格表采用官方标准原价估算, 不包含限时促销, 长上下文阶梯加价, 缓存存储或独立工具费用, 历史用量会按当前价格表重算, 不可用于核对历史账单.
+OpenCode 按单次请求的输入量匹配长上下文阶梯. 只有整条消息合计的旧记录按基础价估算. Claude 缓存写入按 5 分钟费率估算, 其他未配置写入价的模型按普通输入价估算.
+
+本地价格表采用当前生效的官方公开 API 标准与档位费率估算 (支持 Codex 服务档位与长上下文阶梯, 对 GPT-6.2 Ultrafast 等官方分阶段费率采用当前有效 API 费率), 不包含 Batch/Flex 折扣, 账号优惠券, 缓存存储或独立工具费用, 历史用量会按当前价格表重算, 不可用于核对历史账单.
 
 ## API 监控
 
@@ -119,7 +121,7 @@ CodexTray 支持 **LiteMonitor** 与 **TrafficMonitor**:
 
 - **复用已有登录**: Codex, Grok 与 OpenCode 使用本机已有客户端登录查询各自的官方接口. Gemini 的额度与个人套餐名均由官方 `agy` 返回, 登录与续期也由它管理. 套餐名和确认时间仅保存在内存中. Cursor 与 OpenCode 本地数据库均以只读方式读取, 不自动续期或回写.
 - **本地配置文件**: 应用设置保存在 `CodexTray.exe` 同级目录的 `settings.json`, 上一份有效备份保存在 `settings.last-good.json`. API 密钥与 NewAPI User ID 以明文保存 (编辑时的眼睛图标仅用于屏幕遮挡, 非加密存储), 请勿分享设置或备份文件.
-- **本地缓存**: Cursor 与 Grok API 云端历史用量缓存在同级目录的 `cursor-usage-cache.json.gz`, 不包含凭据或聊天内容. 删除该文件不会影响登录与设置, 下次启动会重新拉取历史.
+- **本地缓存**: Cursor 与 Grok API 云端历史用量缓存在同级目录的 `cursor-usage-cache.json.gz`, Codex 本地解析结果缓存在同级目录的 `codex-usage-cache.json.gz`, 均不包含凭据或聊天内容. 删除这些文件不会影响登录与设置, 下次启动会重新拉取或重建.
 - **仅限本机访问**: 插件 HTTP 服务仅监听 `127.0.0.1` (默认端口 `17890`), 不对局域网开放, 且仅输出插件所需的精简显示值.
 - **脱敏诊断**: `Copy diagnostics` 仅输出应用版本, 固定来源名称, 最后成功时间与错误分类, 不包含 URL, 账号, 卡片名称或任何凭据.
 

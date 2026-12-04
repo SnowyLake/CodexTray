@@ -110,6 +110,8 @@ internal static class Program
         await RunAsync("reads Codex token totals from zstd compressed history", TestCodexCompressedHistoryAsync);
         await RunAsync("applies model alias pricing", TestModelAliasPricingAsync);
         await RunAsync("excludes codex-auto-review from cost and session logs", TestCodexAutoReviewExcludedAsync);
+        await RunAsync("bills Codex token_usage_record ledgers, service tiers, and long-context rates", TestCodexLedgerTiersAndPricingAsync);
+        await RunAsync("persists Codex disk cache and tail-resumes active logs", TestCodexDiskCacheAndTailResumeAsync);
         await RunAsync("applies DeepSeek peak and off-peak pricing", TestDeepSeekPeakPricingAsync);
         await RunAsync("collects local Grok Build token statistics", TestGrokTokenCostCollectorAsync);
         await RunAsync("collects complete Cursor cloud usage and falls back on failure", CursorUsageTests.CollectionAsync);
@@ -4578,6 +4580,14 @@ internal static class Program
         AssertEqual(2200L, statistics.Models.Single(item => item.Model == "gpt-pages").Today.TotalTokens, "stitched pages continue the cumulative high-water");
         AssertEqual(0.00456m, statistics.Models.Single(item => item.Model == "gpt-pages").Today.CostUsd, "stitched page cost");
         AssertEqual(20L, statistics.Models.Single(item => item.Model == "gpt-stalled").Today.TotalTokens, "child is skipped until the parent log reaches the fork time");
+
+        // A new rollout page can restart its cumulative counter below the previous page's high-water.
+        File.AppendAllLines(Path.Combine(sessions, $"rollout-2026-07-11T10-00-00-{threadId}_{pageTwoId}.jsonl"),
+        [
+            CreateCodexRecord(DateTimeOffset.Parse("2026-07-11T10:01:00+08:00"), "token_usage_record",
+                              new { turn_id = "next", response_id = "new-request", usage = new { input_tokens = 100, output_tokens = 10 }, thread_token_usage = new { input_tokens = 100, output_tokens = 10 } }),
+        ]);
+        AssertEqual(2310L, new TokenCostCollector(pricingPath).CollectCodex(temp.Path).Models.Single(item => item.Model == "gpt-pages").Lifetime.TotalTokens, "unique request survives a page counter reset");
         return Task.CompletedTask;
     }
 
@@ -5010,6 +5020,187 @@ internal static class Program
     }
 
     /// <summary>
+    /// Verifies Codex token_usage_record idempotency, zero last_token_usage handling, service tiers, and long-context pricing.
+    /// </summary>
+    private static Task TestCodexLedgerTiersAndPricingAsync()
+    {
+        using TempDirectory temp = new();
+        string pricingPath = FindRepositoryFile(Path.Combine("Resources", "model-pricing.json"));
+        string sessions = Path.Combine(temp.Path, "sessions", "2026", "12", "03");
+        Directory.CreateDirectory(sessions);
+        DateTimeOffset now = new(2026, 12, 3, 18, 0, 0, TimeZoneInfo.Local.GetUtcOffset(new DateTime(2026, 12, 3, 18, 0, 0)));
+        DateTimeOffset start = now.AddHours(-2);
+        const string parentId = "77777777-7777-7777-7777-777777777777";
+        const string childId = "88888888-8888-8888-8888-888888888888";
+
+        string[] parentLines =
+        [
+            CreateCodexRecord(start, "session_meta", new { id = parentId, source = "cli" }),
+            CreateCodexRecord(start, "event_msg", new { type = "thread_settings_applied", thread_settings = new { service_tier = "default" } }),
+            CreateCodexRecord(start, "event_msg", new { type = "task_started", turn_id = "t1" }),
+            CreateCodexRecord(start, "turn_context", new { turn_id = "t1", model = "gpt-6.2-astra" }),
+            CreateCodexRecord(start.AddSeconds(1), "response_item", new { type = "message", role = "user" }),
+            CreateCodexRecord(start.AddSeconds(3), "response_item", new { type = "message", role = "assistant" }),
+            CreateCodexRecord(start.AddSeconds(3.02), "token_usage_record", new { response_id = "r1", usage = new { input_tokens = 1_000, cached_input_tokens = 500, output_tokens = 200 }, thread_token_usage = new { input_tokens = 1_000, cached_input_tokens = 500, output_tokens = 200 } }),
+            CreateCodexRecord(start.AddSeconds(3.03), "token_usage_record", new { response_id = "r1", usage = new { input_tokens = 1_000, cached_input_tokens = 500, output_tokens = 200 } }),
+            CreateCodexTokenCount(start.AddSeconds(3.04).ToString("O"), last: (1_000, 500, 200), total: (1_000, 500, 200)),
+            CreateCodexRecord(start.AddSeconds(10), "token_usage_record", new { response_id = "r2", usage = new { input_tokens = 10_000, cached_input_tokens = 8_000, output_tokens = 500 } }),
+            CreateCodexRecord(start.AddSeconds(10.01), "compacted", new { message = "" }),
+            CreateCodexRecord(start.AddSeconds(10.02), "turn_context", new { turn_id = "t1", model = "gpt-6.2-astra" }),
+            CreateCodexTokenCount(start.AddSeconds(10.03).ToString("O"), last: (0, 0, 0), total: (1_000, 500, 200)),
+            CreateCodexRecord(start.AddSeconds(15), "turn_context", new { turn_id = "t1b", model = "gpt-6.2-astra" }),
+            CreateCodexTokenCount(start.AddSeconds(16).ToString("O"), total: (1_100, 500, 210), emptyLast: true),
+            CreateCodexRecord(start.AddSeconds(20), "event_msg", new { type = "thread_settings_applied", thread_settings = new { service_tier = "priority" } }),
+            CreateCodexRecord(start.AddSeconds(20), "turn_context", new { turn_id = "t2", model = "gpt-6.2-astra" }),
+            CreateCodexRecord(start.AddSeconds(25), "token_usage_record", new { turn_id = "t2", response_id = "r3", usage = new { input_tokens = 300_000, cached_input_tokens = 200_000, output_tokens = 1_000 } }),
+            CreateCodexRecord(start.AddSeconds(25.005), "turn_context", new { turn_id = "t2", model = "gpt-6.2-astra" }),
+            CreateCodexTokenCount(start.AddSeconds(25.01).ToString("O"), last: (300_000, 200_000, 1_000), total: (301_100, 200_500, 1_210)),
+            CreateCodexRecord(start.AddSeconds(26), "token_usage_record", new { turn_id = "t2", response_id = "r-rev-req", model = "codex-auto-review", usage = new { input_tokens = 50_000, cached_input_tokens = 0, output_tokens = 5_000 } }),
+            CreateCodexRecord(start.AddSeconds(27), "event_msg", new { type = "thread_settings_applied", thread_settings = new { model = "gpt-6.2-astra" } }),
+            CreateCodexRecord(start.AddSeconds(28), "token_usage_record", new { turn_id = "t2", response_id = "r-reset", usage = new { input_tokens = 1_000, cached_input_tokens = 0, output_tokens = 100 } }),
+            CreateCodexRecord(start.AddSeconds(30), "event_msg", new { type = "thread_settings_applied", thread_settings = new { service_tier = "ultrafast" } }),
+            CreateCodexRecord(start.AddSeconds(30), "turn_context", new { turn_id = "t3", model = "gpt-6.2-astra" }),
+            CreateCodexTokenCount(start.AddSeconds(35).ToString("O"), last: (1_000, 0, 100), total: (303_100, 200_500, 1_410)),
+            CreateCodexRecord(start.AddSeconds(40), "turn_context", new { turn_id = "t4", model = "codex-auto-review" }),
+            CreateCodexRecord(start.AddSeconds(41), "token_usage_record", new { response_id = "r-review", usage = new { input_tokens = 50_000, cached_input_tokens = 0, output_tokens = 5_000 } }),
+            CreateCodexRecord(start.AddMinutes(5), "event_msg", new { type = "task_complete", turn_id = "t4" }),
+        ];
+        File.WriteAllLines(Path.Combine(sessions, $"rollout-{parentId}.jsonl"), parentLines);
+
+        File.WriteAllLines(Path.Combine(sessions, $"rollout-{childId}.jsonl"),
+        [
+            CreateCodexRecord(start.AddMinutes(5), "session_meta", new { id = childId, forked_from_id = parentId }),
+            CreateCodexRecord(start.AddMinutes(5), "turn_context", new { turn_id = "t1", model = "gpt-6.2-astra" }),
+            CreateCodexRecord(start.AddSeconds(3.02), "token_usage_record", new { response_id = "r1", usage = new { input_tokens = 1_000, cached_input_tokens = 500, output_tokens = 200 } }),
+            CreateCodexRecord(start.AddMinutes(6), "event_msg", new { type = "thread_settings_applied", thread_settings = new { service_tier = "default" } }),
+            CreateCodexRecord(start.AddMinutes(6), "turn_context", new { turn_id = "c1", model = "gpt-6.2-astra" }),
+            CreateCodexRecord(start.AddMinutes(6).AddSeconds(2), "token_usage_record", new { response_id = "r5", usage = new { input_tokens = 100, cached_input_tokens = 0, output_tokens = 50 } }),
+        ]);
+
+        File.WriteAllLines(Path.Combine(sessions, "rollout-99999999-9999-9999-9999-999999999999.jsonl"),
+        [
+            CreateCodexRecord(start.AddMinutes(10), "event_msg", new { type = "thread_settings_applied", thread_settings = new { service_tier = "priority" } }),
+            CreateCodexRecord(start.AddMinutes(10), "turn_context", new { turn_id = "f1", model = "gpt-5.4" }),
+            CreateCodexRecord(start.AddMinutes(11), "token_usage_record", new { response_id = "r4", usage = new { input_tokens = 300_000, cached_input_tokens = 200_000, output_tokens = 1_000 } }),
+        ]);
+
+        TokenCostCollector collector = new(pricingPath);
+        TokenCostStatistics statistics = collector.CollectCodex(temp.Path, now);
+        TokenCostModelStatistics astra = statistics.Models.Single(model => model.Model == "gpt-6.2-astra");
+        AssertEqual(315_160L, astra.Today.TotalTokens, "ledger captures compaction, preserves legacy cumulative baseline, and excludes duplicates, auto-review, and replayed response_id");
+        AssertEqual(3.7434m, astra.Today.CostUsd, "Codex cost applies default, fast, ultrafast, cleared tier snapshot, and >272k long-context rates");
+        AssertEqual(2_020L, astra.Today.TimedDurationMilliseconds, "first response_item-paired token_usage_record keeps estimated speed");
+        AssertEqual(200L, astra.Today.TimedOutputTokens, "token_usage_record speed pairs output tokens");
+        TokenCostModelStatistics gpt54 = statistics.Models.Single(model => model.Model == "gpt-5.4");
+        AssertEqual(0.6225m, gpt54.Today.CostUsd, "gpt-5.4 >272k fast falls back to long-context standard rate");
+
+        TokenCostStatistics grokCloud = collector.CollectGrok(
+            temp.Path,
+            now,
+            cursorUsage: [new CursorUsageEvent(now.AddMinutes(-1), "gpt-5.4", 300_000, 0, 300_000)]);
+        AssertEqual(0.75m, grokCloud.Today.CostUsd, "non-Codex pricing keeps standard rate without Codex long-context tier");
+
+        return Task.CompletedTask;
+    }
+
+    /// <summary>
+    /// Verifies Codex disk cache persistence, pricing-only recalculation, tail resume, and guard fallback.
+    /// </summary>
+    private static Task TestCodexDiskCacheAndTailResumeAsync()
+    {
+        using TempDirectory temp = new();
+        string pricingPath = Path.Combine(temp.Path, "pricing.json");
+        string cachePath = Path.Combine(temp.Path, "codex-usage-cache.json.gz");
+        File.WriteAllText(pricingPath, "{\"gpt-test\":{\"input\":2,\"cachedInput\":0.2,\"output\":10,\"fast\":{\"input\":4,\"cachedInput\":0.4,\"output\":20}}}");
+        DateTime writeTime = new(2026, 12, 3, 10, 0, 0, DateTimeKind.Utc);
+        File.SetLastWriteTimeUtc(pricingPath, writeTime);
+
+        string sessions = Path.Combine(temp.Path, "sessions", "2026", "12", "03");
+        Directory.CreateDirectory(sessions);
+        DateTimeOffset now = new(2026, 12, 3, 18, 0, 0, TimeZoneInfo.Local.GetUtcOffset(new DateTime(2026, 12, 3, 18, 0, 0)));
+        DateTimeOffset ts = now.AddHours(-1);
+
+        const string activeId = "12345678-1234-1234-1234-123456789012";
+        const string zstId = "abcdefab-abcd-abcd-abcd-abcdefabcdef";
+        const string corruptId = "deadbeef-dead-beef-dead-beefdeadbeef";
+        string activePath = Path.Combine(sessions, $"rollout-{activeId}.jsonl");
+        string zstPath = Path.Combine(sessions, $"rollout-{zstId}.jsonl.zst");
+        string corruptPath = Path.Combine(sessions, $"rollout-{corruptId}.jsonl.zst");
+
+        File.WriteAllLines(activePath,
+        [
+            CreateCodexRecord(ts, "event_msg", new { type = "thread_settings_applied", thread_settings = new { service_tier = "priority" } }),
+            CreateCodexRecord(ts, "turn_context", new { turn_id = "t1", model = "gpt-test" }),
+            CreateCodexRecord(ts.AddSeconds(1), "token_usage_record", new { response_id = "r1", usage = new { input_tokens = 1_000, cached_input_tokens = 0, output_tokens = 100 } }),
+        ]);
+        WriteCompressedCodexLog(zstPath,
+        [
+            CreateCodexRecord(ts, "turn_context", new { model = "gpt-test" }),
+            CreateCodexTokenCount(ts.AddSeconds(2).ToString("O"), last: (500, 0, 50), total: (500, 0, 50)),
+        ]);
+        File.WriteAllBytes(corruptPath, [1, 2, 3, 4, 5]);
+
+        TokenCostStatistics first = new TokenCostCollector(pricingPath, cachePath).CollectCodex(temp.Path, now);
+        AssertTrue(File.Exists(cachePath), "disk cache file is written after cold collect");
+        AssertEqual(1_650L, first.Today.TotalTokens, "initial collect sums active and valid zst while skipping corrupt zst");
+        AssertEqual(0.0075m, first.Today.CostUsd, "initial collect applies fast tier to active session and standard to zst");
+
+        // Edit pricing with identical length and timestamp; reload via a brand-new collector from disk cache.
+        File.WriteAllText(pricingPath, "{\"gpt-test\":{\"input\":4,\"cachedInput\":0.4,\"output\":20,\"fast\":{\"input\":8,\"cachedInput\":0.8,\"output\":40}}}");
+        File.SetLastWriteTimeUtc(pricingPath, writeTime);
+        TokenCostStatistics repriced = new TokenCostCollector(pricingPath, cachePath).CollectCodex(temp.Path, now);
+        AssertEqual(0.015m, repriced.Today.CostUsd, "disk-cached raw events recalculate immediately when pricing changes");
+
+        // Append a committed line and an unterminated trailing line; resume via a new collector instance and reload across restart.
+        string committedLine = CreateCodexRecord(ts.AddSeconds(5), "token_usage_record", new { response_id = "r2", usage = new { input_tokens = 1_000, cached_input_tokens = 0, output_tokens = 100 } }) + Environment.NewLine;
+        string unterminatedTail = CreateCodexRecord(ts.AddSeconds(6), "token_usage_record", new { response_id = "r3", usage = new { input_tokens = 200, cached_input_tokens = 0, output_tokens = 20 } });
+        File.AppendAllText(activePath, committedLine + unterminatedTail);
+        TokenCostStatistics resumed = new TokenCostCollector(pricingPath, cachePath).CollectCodex(temp.Path, now);
+        AssertEqual(2_970L, resumed.Today.TotalTokens, "tail resume includes newly committed line and unterminated tail");
+        TokenCostStatistics reloadedWithTail = new TokenCostCollector(pricingPath, cachePath).CollectCodex(temp.Path, now);
+        AssertEqual(2_970L, reloadedWithTail.Today.TotalTokens, "disk cache preserves valid unterminated tail across restarts");
+
+        // Finish the unterminated line and ensure it is not billed twice.
+        File.AppendAllText(activePath, Environment.NewLine);
+        TokenCostStatistics finalized = new TokenCostCollector(pricingPath, cachePath).CollectCodex(temp.Path, now);
+        AssertEqual(2_970L, finalized.Today.TotalTokens, "finalizing a previously unterminated tail line does not double-count");
+
+        // Rewrite active file to be LONGER while changing bytes before ResumeOffset to exercise guard mismatch fallback.
+        long previousLength = new FileInfo(activePath).Length;
+        List<string> rewrittenLines =
+        [
+            CreateCodexRecord(ts, "turn_context", new { model = "gpt-test" }),
+            CreateCodexTokenCount(ts.AddSeconds(10).ToString("O"), last: (100, 0, 10), total: (100, 0, 10)),
+        ];
+        while (string.Join(Environment.NewLine, rewrittenLines).Length <= previousLength + 128)
+        {
+            rewrittenLines.Add(CreateCodexRecord(ts.AddSeconds(11), "event_msg", new { type = "agent_reasoning", text = new string('x', 200) }));
+        }
+        File.WriteAllLines(activePath, rewrittenLines);
+        // Also verify an invalid UTF-8 byte sequence in turn_context.model skips only that line without failing the collect.
+        using (FileStream rawAppend = new(activePath, FileMode.Append, FileAccess.Write, FileShare.ReadWrite))
+        {
+            byte[] badUtf8Line = [.. System.Text.Encoding.UTF8.GetBytes("{\"timestamp\":\"2026-12-03T17:12:00+08:00\",\"type\":\"turn_context\",\"payload\":{\"model\":\""), 0xFF, 0xFE, .. System.Text.Encoding.UTF8.GetBytes("\"}}\n")];
+            rawAppend.Write(badUtf8Line);
+        }
+        TokenCostStatistics rewritten = new TokenCostCollector(pricingPath, cachePath).CollectCodex(temp.Path, now);
+        AssertEqual(660L, rewritten.Today.TotalTokens, "longer rewrite triggers guard mismatch fallback and survives invalid UTF-8 line");
+
+        // Replace damaged zst with valid zst and confirm corrupt frame was never cached as empty.
+        WriteCompressedCodexLog(corruptPath,
+        [
+            CreateCodexRecord(ts, "turn_context", new { model = "gpt-test" }),
+            CreateCodexTokenCount(ts.AddSeconds(12).ToString("O"), last: (300, 0, 30), total: (300, 0, 30)),
+        ]);
+        TokenCostStatistics repaired = new TokenCostCollector(pricingPath, cachePath).CollectCodex(temp.Path, now);
+        AssertEqual(990L, repaired.Today.TotalTokens, "previously damaged zst is collected once valid");
+
+        File.WriteAllBytes(cachePath, [1, 2, 3]);
+        AssertEqual(990L, new TokenCostCollector(pricingPath, cachePath).CollectCodex(temp.Path, now).Today.TotalTokens, "damaged disk cache is rebuilt from logs");
+        return Task.CompletedTask;
+    }
+
+    /// <summary>
     /// Verifies configured pricing periods select rates by UTC weekday hours, including an all-day period.
     /// </summary>
     private static Task TestDeepSeekPeakPricingAsync()
@@ -5367,6 +5558,7 @@ internal static class Program
         AssertEqual(withSnapshot.Today.TotalTokens, collector.CollectGemini(temp.Path, asOf).Today.TotalTokens, "unchanged Gemini files replay cached usage");
         File.WriteAllText(Path.Combine(cliDir, "session-legacy-models.json"), """
             {"messages":[
+                {"id":"unknown","type":"gemini","model":"UNKNOWN","timestamp":"2026-11-16T13:00:00+08:00","tokens":{"input":300}},
                 {"id":"old-gemini","type":"gemini","model":"gemini-3-pro-preview","timestamp":"2026-11-16T13:00:00+08:00","tokens":{"input":100,"output":50}},
                 {"id":"old-claude","type":"gemini","model":"claude-opus-4-5-thinking","timestamp":"2026-11-16T13:00:00+08:00","tokens":{"input":100,"output":50}}
             ]}
@@ -5423,12 +5615,21 @@ internal static class Program
 
         TokenCostCollector collector = new(FindRepositoryFile(Path.Combine("Resources", "model-pricing.json")));
         AssertEqual(660L, collector.CollectGemini(geminiHome, temp.Path, asOf).LastTwentyFourHours.TotalTokens, "standalone Agy and the first T3 profile count");
-        WriteTranscript(secondAcp, Guid.NewGuid(), 400);
+        string checkpointTranscript = WriteTranscript(secondAcp, Guid.NewGuid(), 400);
         TokenCostStatistics stats = collector.CollectGemini(geminiHome, temp.Path, asOf);
         AssertEqual(1080L, stats.LastTwentyFourHours.TotalTokens, "standalone Agy and both T3 profiles count without replaying the copied session");
         AssertEqual(4, stats.SessionLogs.Count, "the newer transcript retains its extra response without duplicating the older copy");
         AssertEqual(0.0042m, stats.LastTwentyFourHours.CostUsd, "T3 transcripts use the existing model prices");
         AssertEqual(stats.LastTwentyFourHours.TotalTokens, collector.CollectGemini(geminiHome, temp.Path, asOf).LastTwentyFourHours.TotalTokens, "deduplication also applies on cache hits");
+
+        File.AppendAllLines(checkpointTranscript, [
+            JsonSerializer.Serialize(new { type = "CHECKPOINT", source = "SYSTEM", created_at = asOf, input_tokens = 700, cache_read_tokens = 300, output_tokens = 250 }),
+            JsonSerializer.Serialize(new { type = "CHECKPOINT", source = "SYSTEM", model = "gemini-4-neon-high", created_at = asOf, input_tokens = 30 }),
+        ]);
+        TokenCostStatistics withCheckpoint = collector.CollectGemini(geminiHome, temp.Path, asOf);
+        AssertEqual(1110L, withCheckpoint.LastTwentyFourHours.TotalTokens, "only the checkpoint with a known model contributes tokens");
+        AssertEqual(5, withCheckpoint.SessionLogs.Count, "only the checkpoint with a known model adds a session log");
+        AssertTrue(withCheckpoint.Models.All(item => item.Model != "unknown") && !withCheckpoint.Lifetime.HasUnpricedUsage, "model-less checkpoints are excluded before aggregation");
         return Task.CompletedTask;
 
         string WriteTranscript(string dataRoot, Guid session, params int[] inputs)

@@ -11,11 +11,28 @@ internal static class AtomicFile
     /// </summary>
     public static void WriteAllText(string path, string contents)
     {
-        string directory = Path.GetDirectoryName(path) ?? string.Empty;
+        WriteStream(path, stream =>
+        {
+            using StreamWriter writer = new(stream, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false), leaveOpen: true);
+            writer.Write(contents);
+        });
+    }
+
+    /// <summary>
+    /// Replaces a file after writing its contents to a temporary sibling file.
+    /// </summary>
+    public static void WriteStream(string path, Action<Stream> writeContent)
+    {
+        string directory = Path.GetDirectoryName(Path.GetFullPath(path)) ?? string.Empty;
+        Directory.CreateDirectory(directory);
         string tempPath = Path.Combine(directory, $".{Path.GetFileName(path)}.{Guid.NewGuid():N}.tmp");
         try
         {
-            File.WriteAllText(tempPath, contents);
+            using (FileStream stream = File.Create(tempPath))
+            {
+                writeContent(stream);
+            }
+
             if (File.Exists(path))
             {
                 try

@@ -84,15 +84,16 @@
 - **OpenCode 额度与本地会话**:
   - 凭据按 `OPENCODE_API_KEY` -> `opencode.db` `credential` 表 (`opencode-go` 优先于 `opencode`) -> 旧版 `auth.json` 顺序只读读取; `credential` 表存在时视为权威来源, 登出后不得回退读取旧版 `auth.json`. 凭据含非官方 `metadata.server` (允许默认 `https://opencode.ai/console` 与旧官方 `https://console.opencode.ai`) 时必须拒绝且不发送任何请求. 打开静止的 WAL `opencode.db` 时使用 `immutable=1` 只读 URI 避免在数据目录产生 `-wal`/`-shm` 副作用文件, 存在活跃 `-wal`/`-shm` 时回退常规只读连接.
   - 额度查询固定走 `GET https://opencode.ai/zen/go/v1/usage` (OAuth 额外查 `GET https://opencode.ai/console/api/go/status` 获取 `go` / `go-plus` / `go-teams` 档位); 未登录或明确无订阅 (`EntitlementError` 或 `go/status` 明确无订阅) 时回退为 `FREE` 档位与三项 `100%` 额度; 无法识别的 `go/status` 响应, 过期 OAuth 或多条冲突活跃凭据按失败处理, 不静默伪装为 `FREE`. 未开始的滚动 5 小时窗口 (`percent == 0` 且 `resetsAt ≈ capturedAt + 5h`) 以收到响应时的时间 (无 `Date` 头时) 判定并丢弃占位重置时间.
-  - OpenCode 本地 Token Cost 统计所有通过 OpenCode 调用的模型 (不按 `providerID` 过滤), 在 SQLite 侧过滤并投影计费字段, 同时覆盖 v2 `session_message` (`assistant`/`compaction`), `event` (`session.usage.recorded` 压缩与标题生成, 同笔压缩只计一次) 与 v1 `message`/`part` (`step-finish` 配对父消息耗时), 过滤 v2/v1 分叉复制历史, 仅在取得有效用量或明确排除模型后按消息 `id` 去重, 且旧 Claude/Gemini 型号不通过自报费用绕过未定价规则; Codex, Grok 与 Gemini 本地日志各自隔离, **不得**读取 OpenCode 会话.
+  - OpenCode 本地 Token Cost 统计所有通过 OpenCode 调用的模型 (不按 `providerID` 过滤), 在 SQLite 侧过滤并投影计费字段, 同时覆盖 v2 `session_message` (`assistant`/`compaction`), `event` (`session.usage.recorded` 压缩与标题生成, 同笔压缩只计一次) 与 v1 `message`/`part` (`step-finish` 配对父消息耗时), 过滤 v2/v1 分叉复制历史, 仅在取得有效用量或明确排除模型后按消息 `id` 去重, 仅对单次请求应用长上下文费率, 且旧 Claude/Gemini 型号不通过自报费用绕过未定价规则; Codex, Grok 与 Gemini 本地日志各自隔离, **不得**读取 OpenCode 会话.
 - **Gemini, Antigravity 与本地日志**:
   - Gemini 的定时与手动额度刷新都使用官方 `agy` 的非交互式 `/usage`. 每次查询都会请求上游, 因此失败后定时刷新应退避, 手动刷新可立即重试.
   - 仅映射明确识别且启用的 Gemini 与 Claude & GPT 五小时和每周窗口. 个人档位只取 ACP 认证响应中的套餐名. 额度响应没有账号标识, 因此徽章须保留自己的核验时间, 手动刷新可重新核验. 额度查询与 ACP 各自计时, 避免慢额度查询挤占认证时间. 仅缓存已确认的档位. 档位核验失败时保留本次有效额度, 下轮取得额度后重试.
   - Gemini 页面的 Token Cost 与 Session Logs 继续独立只读采集本机 Antigravity (含 T3 Code) 与 Gemini CLI 会话日志, 不依赖 `agy` 安装或登录状态. Codex, Grok 与 Gemini 均不读取 OpenCode 会话.
   - Gemini CLI 用量严格遵循官方定义: `input` 已含缓存, `tool` 另计普通输入, `output + thoughts` 为输出, **不要**根据 `total` 猜测反推. 恢复旧 `.json` 与同名 `.jsonl` 共存时只计 `.jsonl`.
-  - Antigravity 日志缺少模型 ID 时, 仅只读同一数据根下的会话 SQLite 库做明确无冲突补读, **不**向库内写入也不凭空新增用量事件; 无法确认时保留 `Unknown` 且不估价.
+  - Antigravity 系统检查点只计日志明确记录的用量, 不从相邻步骤推断模型或速度. 模型响应缺少模型 ID 时, 仅只读同一数据根下的会话 SQLite 库做明确无冲突补读, **不**向库内写入也不凭空新增用量事件; Gemini 页在模型补读及会话去重后排除仍无法确认模型的用量.
 - **定价表与统计边界**:
-  - `Resources/model-pricing.json` 按官方 Standard 文本非优惠原价的基础上下文档位维护, 不应用限时促销折扣, 不拆长上下文阶梯加价, 历史事件按当前价格表重算.
+  - `Resources/model-pricing.json` 按当前生效的官方公开 API 标准与档位费率维护 (如 GPT-6.2 Ultrafast 等分阶段公开费率采用当前有效 API 费率, 不含 Batch/Flex 折扣, 账号优惠券, 缓存存储或独立工具费用), 历史事件按当前价格表重算; Codex 会话按日志中的 `service_tier` (Standard / Fast / Ultrafast) 与长上下文阶梯 (`longContext`, 如 `>272k`) 匹配对应费率, 未配置阶梯时回退标准价.
+  - Codex 本地解析结果与活跃文件增量断点缓存在同级目录 `codex-usage-cache.json.gz` (仅存原始用量与解析状态, 不存凭据或聊天内容; 读取或解压失败不得写入空缓存).
   - Claude 仅维护 4.6 及之后版本, Gemini 仅维护 3.1 Pro 及之后版本; 旧版本不映射到新模型价格, 保留历史 token 并标记未定价.
   - 本地记录中的 `codex-auto-review` 排除出统计, 占比, Session Logs 与价格表; 跳过 Codex 事件时仍须推进累计水位, 避免后续增量吞入该段用量.
   - Codex 分叉会话在父会话尚未写到分叉截止点前整段跳过, 避免把回放前缀重复计费.

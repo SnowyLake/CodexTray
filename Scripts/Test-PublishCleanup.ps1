@@ -20,6 +20,7 @@ $settingsFiles = @{
     "settings.damaged-test.json" = "preserved original configuration"
     "cursor-usage-cache.json" = "cached Cursor usage"
     "cursor-usage-cache.json.gz" = "compressed Cursor usage"
+    "codex-usage-cache.json.gz" = "compressed Codex usage"
 }
 
 try {

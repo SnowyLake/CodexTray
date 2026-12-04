@@ -332,8 +332,8 @@ internal static class OpenCodeTests
         string pricingPath = Path.Combine(temp.Path, "model-pricing.json");
         File.WriteAllText(pricingPath, """
         {
-          "gpt-6.2-sol": { "input": 2.0, "cachedInput": 0.1, "output": 10.0 },
-          "claude-opus-4.8": { "input": 5.0, "cachedInput": 0.5, "output": 25.0, "aliases": ["claude-opus-4-8"] },
+          "gpt-6.2-sol": { "input": 2.0, "cachedInput": 0.1, "output": 10.0, "longContext": { "threshold": 150, "input": 4, "cachedInput": 0.2, "output": 15 } },
+          "claude-opus-4.8": { "input": 5.0, "cachedInput": 0.5, "cacheWrite": 6.25, "output": 25.0, "aliases": ["claude-opus-4-8"] },
           "grok-4.7": { "input": 2.0, "cachedInput": 0.5, "output": 6.0 }
         }
         """);
@@ -377,7 +377,7 @@ internal static class OpenCodeTests
           "model": { "providerID": "custom-claude", "id": "claude-opus-4-8" },
           "cost": 0.99,
           "time": { "created": {{t2}}, "completed": {{t2 + 2000}} },
-          "tokens": { "input": 1000, "output": 200, "reasoning": 0, "cache": { "read": 0, "write": 0 } }
+          "tokens": { "input": 200, "output": 200, "reasoning": 0, "cache": { "read": 0, "write": 800 } }
         }
         """);
 
@@ -446,16 +446,12 @@ internal static class OpenCodeTests
         Check(stats.SessionLogs.Count == 5, $"expected 5 session log rows, got {stats.SessionLogs.Count}");
         Check(stats.IsSpeedEstimated, "OpenCode speed should be marked estimated");
 
-        // Expected priced cost:
-        // gpt-6.2-sol: (1500 * 2.0 + 5000 * 0.1 + 400 * 10.0) / 1e6 = 7500 / 1e6 = 0.0075
-        // claude-opus-4-8: (1000 * 5.0 + 200 * 25.0) / 1e6 = 10000 / 1e6 = 0.01
-        // muse-spark: reported 0.05
-        // grok-4.7: (1000 * 2.0 + 500 * 6.0) / 1e6 = 5000 / 1e6 = 0.005
-        // Sum = 0.0725
-        Check(stats.Lifetime.CostUsd == 0.0725m, $"expected $0.0725 OpenCode cost, got {stats.Lifetime.CostUsd}");
+        Check(stats.Models.Single(m => m.Model == "claude-opus-4-8").Lifetime.CostUsd == 0.011m, "800 cache writes use the dedicated rate; 200 fresh tokens use the input rate");
+        Check(stats.Lifetime.CostUsd == 0.079m, $"expected $0.079 OpenCode cost, got {stats.Lifetime.CostUsd}");
 
         // Speed check for msg_overlap (400 output tokens in 4000 ms = 100 tok/s)
         TokenCostModelStatistics gptModel = stats.Models.Single(m => m.Model == "gpt-6.2-sol");
+        Check(gptModel.Lifetime.CostUsd == 0.013m, "a v2 request uses long-context rates and defaults cache writes to the tier's input rate");
         Check(gptModel.Lifetime.GetOutputTokensPerSecond() == 100m, $"expected 100 tok/s for gpt-6.2-sol, got {gptModel.Lifetime.GetOutputTokensPerSecond()}");
 
         // Cache hit & invalidation when DB changes
@@ -473,6 +469,17 @@ internal static class OpenCodeTests
         File.SetLastWriteTimeUtc(dbPath, File.GetLastWriteTimeUtc(dbPath).AddSeconds(2));
         TokenCostStatistics updated = collector.CollectOpenCode(openCodeDir, now);
         Check(updated.Lifetime.TotalTokens == 11_300, $"expected 11300 tokens after DB update, got {updated.Lifetime.TotalTokens}");
+
+        (string Provider, string Model, object Cost)[] freeModels = [("opencode", "gateway-free", 0), ("custom", "third-party-free", 0), ("opencode-go", "invalid-free", false)];
+        foreach (var (provider, model, cost) in freeModels)
+        {
+            InsertSessionMessage(dbPath, model, "assistant", t1, JsonSerializer.Serialize(new { model = new { providerID = provider, id = model }, cost, tokens = new { input = 10 } }));
+        }
+        File.SetLastWriteTimeUtc(dbPath, File.GetLastWriteTimeUtc(dbPath).AddSeconds(4));
+        TokenCostStatistics gateway = collector.CollectOpenCode(openCodeDir, now);
+        Check(gateway.SessionLogs.Single(log => log.Model == "gateway-free").CostUsd == 0m, "the official gateway can explicitly report a free request");
+        Check(gateway.SessionLogs.Single(log => log.Model == "third-party-free").HasUnpricedUsage, "a third-party zero is unpriced");
+        Check(gateway.SessionLogs.Single(log => log.Model == "invalid-free").HasUnpricedUsage, "a JSON boolean is not a reported price");
 
         // Isolation check: Codex, Grok, Gemini collectors do NOT read OpenCode directory/models.
         string emptyHarnessDir = Path.Combine(temp.Path, "empty-harness");
@@ -665,6 +672,8 @@ internal static class OpenCodeTests
         // msg_empty_v2 (from v1): 600; msg_v1_speed (2 parts): 350 + 350 = 700; msg_v1_fork_new: 50;
         // msg_legacy_claude: 400; msg_legacy_gemini: 250 -> Total = 2550
         Check(edgeStats.Lifetime.TotalTokens == 2550, $"expected 2550 edge tokens, got {edgeStats.Lifetime.TotalTokens}");
+
+        Check(edgeStats.Models.Single(m => m.Model == "gpt-6.2-sol").Lifetime.CostUsd == 0.0046m, "long-context pricing applies to the compaction request but not to the legacy parent aggregate");
 
         // Legacy Claude & Gemini must remain unpriced despite reportedCost.
         TokenCostModelStatistics legacyClaude = edgeStats.Models.Single(m => m.Model == "claude-sonnet-4-5");
