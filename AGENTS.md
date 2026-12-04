@@ -92,7 +92,8 @@
   - Gemini CLI 用量严格遵循官方定义: `input` 已含缓存, `tool` 另计普通输入, `output + thoughts` 为输出, **不要**根据 `total` 猜测反推. 恢复旧 `.json` 与同名 `.jsonl` 共存时只计 `.jsonl`.
   - Antigravity 日志缺少模型 ID 时, 仅只读同一数据根下的会话 SQLite 库做明确无冲突补读, **不**向库内写入也不凭空新增用量事件; 无法确认时保留 `Unknown` 且不估价.
 - **定价表与统计边界**:
-  - `Resources/model-pricing.json` 按官方 Standard 文本非优惠原价的基础上下文档位维护, 不应用限时促销折扣, 不拆长上下文阶梯加价, 历史事件按当前价格表重算.
+  - `Resources/model-pricing.json` 按当前生效的官方公开 API 标准与档位费率维护 (如 GPT-6.2 Ultrafast 等分阶段公开费率采用当前有效 API 费率, 不含 Batch/Flex 折扣, 账号优惠券, 缓存存储或独立工具费用), 历史事件按当前价格表重算; Codex 会话按日志中的 `service_tier` (Standard / Fast / Ultrafast) 与长上下文阶梯 (`longContext`, 如 `>272k`) 匹配对应费率, 未配置阶梯时回退标准价.
+  - Codex 本地解析结果与活跃文件增量断点缓存在同级目录 `codex-usage-cache.json.gz` (仅存原始用量与解析状态, 不存凭据或聊天内容; 读取或解压失败不得写入空缓存).
   - Claude 仅维护 4.6 及之后版本, Gemini 仅维护 3.1 Pro 及之后版本; 旧版本不映射到新模型价格, 保留历史 token 并标记未定价.
   - 本地记录中的 `codex-auto-review` 排除出统计, 占比, Session Logs 与价格表; 跳过 Codex 事件时仍须推进累计水位, 避免后续增量吞入该段用量.
   - Codex 分叉会话在父会话尚未写到分叉截止点前整段跳过, 避免把回放前缀重复计费.

@@ -1,8 +1,6 @@
-using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
 using System.Text.Json;
 using Microsoft.Data.Sqlite;
-using ZstdSharp;
 
 namespace CodexTray.Core;
 
@@ -127,7 +125,7 @@ public sealed class TokenCostStatistics
     public IReadOnlyList<SessionLogEntry> SessionLogs { get; init; } = [];
 }
 
-public sealed class TokenCostCollector
+public sealed partial class TokenCostCollector
 {
     private const long GrokCostTicksPerUsd = 10_000_000_000L;
     private const long MaxGrokSessionFileBytes = 50L * 1024 * 1024;
@@ -139,10 +137,8 @@ public sealed class TokenCostCollector
     private const long MeasuredSpeedMinDurationMilliseconds = 100;
     private const string k_ExcludedUsageModel = "codex-auto-review";
     private readonly string m_PricingPath;
-    private readonly Dictionary<string, CachedFileUsage> m_FileUsageCache = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, CachedFileUsage> m_GeminiFileUsageCache = new(StringComparer.OrdinalIgnoreCase);
     private Dictionary<string, ModelPricing>? m_CachedPricing;
-    private Dictionary<string, ModelPricing>? m_CodexPricing;
     private Dictionary<string, ModelPricing>? m_GeminiPricing;
     private Dictionary<string, ModelPricing>? m_OpenCodePricing;
     private CachedFileUsage? m_OpenCodeDatabaseCache;
@@ -155,16 +151,19 @@ public sealed class TokenCostCollector
     /// Creates a collector using the published model pricing resource.
     /// </summary>
     public TokenCostCollector()
-        : this(Path.Combine(AppContext.BaseDirectory, CodexTrayDefaults.ResourcesDirectoryName, CodexTrayDefaults.ModelPricingFileName))
+        : this(
+            Path.Combine(AppContext.BaseDirectory, CodexTrayDefaults.ResourcesDirectoryName, CodexTrayDefaults.ModelPricingFileName),
+            Path.Combine(AppContext.BaseDirectory, CodexTrayDefaults.CodexUsageCacheFileName))
     {
     }
 
     /// <summary>
-    /// Creates a collector using an explicit model pricing file.
+    /// Creates a collector using an explicit model pricing file and optional Codex disk cache path.
     /// </summary>
-    public TokenCostCollector(string pricingPath)
+    public TokenCostCollector(string pricingPath, string? codexCachePath = null)
     {
         m_PricingPath = pricingPath;
+        m_CodexCachePath = codexCachePath;
     }
 
     /// <summary>
@@ -177,30 +176,18 @@ public sealed class TokenCostCollector
         string root = codexDirectory ?? Path.Combine(userProfile, ".codex");
         DateTimeOffset current = now ?? DateTimeOffset.Now;
         Dictionary<string, ModelPricing> pricing = LoadPricing(cancellationToken);
-        if (!ReferenceEquals(m_CodexPricing, pricing))
-        {
-            m_FileUsageCache.Clear();
-            m_CodexPricing = pricing;
-        }
         TokenCostPeriodAccumulator accumulator = new(current);
-        string[] sessionFiles = EnumerateCodexSessionFiles(root, cancellationToken).ToArray();
-        List<string[]> sessionGroups = GroupCodexSessionFiles(sessionFiles);
-        Dictionary<string, IReadOnlyList<string>> rolloutIndex = BuildRolloutIndex(sessionGroups);
-        HashSet<string> seenFiles = new(StringComparer.OrdinalIgnoreCase);
         List<SessionLogEntry> sessionLogs = [];
-
-        foreach (string[] paths in sessionGroups)
+        lock (m_CodexCacheLock)
         {
-            cancellationToken.ThrowIfCancellationRequested();
-            foreach (string path in paths)
+            List<string[]> groups = GroupCodexSessionFiles(EnumerateCodexSessionFiles(root, cancellationToken).ToArray());
+            RefreshCodexFiles(groups, cancellationToken);
+            var rolloutIndex = BuildRolloutIndex(groups);
+            foreach (string[] paths in groups)
             {
-                seenFiles.Add(path);
+                CollectCodexThread(paths, pricing, rolloutIndex, accumulator, sessionLogs, current.LocalDateTime.Date, cancellationToken);
             }
-
-            CollectCodexThread(paths, pricing, rolloutIndex, accumulator, sessionLogs, current.LocalDateTime.Date, cancellationToken);
         }
-
-        PruneFileUsageCache(seenFiles);
         return accumulator.ToStatistics(isSpeedEstimated: true, sessionLogs: SortSessionLogsNewestFirst(sessionLogs));
     }
 
@@ -1691,19 +1678,16 @@ public sealed class TokenCostCollector
         {
             cancellationToken.ThrowIfCancellationRequested();
             JsonElement value = property.Value;
-            if (!TryGetDecimalProperty(value, "input", out decimal input) ||
-                !TryGetDecimalProperty(value, "cachedInput", out decimal cachedInput) ||
-                !TryGetDecimalProperty(value, "output", out decimal output))
+            if (IsExcludedUsageModel(property.Name) || ReadRates(value) is not { } standard)
             {
                 continue;
             }
 
-            if (IsExcludedUsageModel(property.Name))
-            {
-                continue;
-            }
-
-            ModelPricing modelPricing = new(input, cachedInput, output, LoadPricingPeriods(value));
+            JsonElement longContext = GetObject(value, "longContext");
+            long threshold = GetInt64(longContext, "threshold");
+            LongContextPricing? longRates = threshold > 0 && ReadRates(longContext) is { } longStandard
+                ? new(threshold, longStandard, ReadRates(GetObject(longContext, "fast")), ReadRates(GetObject(longContext, "ultrafast"))) : null;
+            ModelPricing modelPricing = new(standard, LoadPricingPeriods(value), ReadRates(GetObject(value, "fast")), ReadRates(GetObject(value, "ultrafast")), longRates);
             pricing[property.Name] = modelPricing;
             if (value.TryGetProperty("aliases", out JsonElement aliases) && aliases.ValueKind == JsonValueKind.Array)
             {
@@ -1973,39 +1957,60 @@ public sealed class TokenCostCollector
             DateTimeOffset.TryParse(candidate.GetString(), CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out timestamp);
     }
 
-    /// <summary>
-    /// Adds accepted Codex token deltas and estimated response windows while excluding tool waits and replayed usage.
-    /// </summary>
-    private void CollectCodexThread(
-        string[] paths,
-        Dictionary<string, ModelPricing> pricing,
-        Dictionary<string, IReadOnlyList<string>> rolloutIndex,
-        TokenCostPeriodAccumulator accumulator,
-        List<SessionLogEntry> sessionLogs,
-        DateTime today,
-        CancellationToken cancellationToken)
+    private IEnumerable<CodexRow> CodexRows(IReadOnlyList<string> paths)
+    {
+        foreach (string path in paths)
+        {
+            if (!m_CodexFiles.TryGetValue(LogicalCodexSessionPath(path), out CodexFile? file))
+            {
+                yield break;
+            }
+            foreach (CodexRow row in file.Rows)
+            {
+                yield return row;
+            }
+            if (file.Tail != null)
+            {
+                yield return file.Tail;
+            }
+        }
+    }
+
+    private void CollectCodexThread(string[] paths, Dictionary<string, ModelPricing> pricing, Dictionary<string, IReadOnlyList<string>> rolloutIndex,
+                                    TokenCostPeriodAccumulator accumulator, List<SessionLogEntry> sessionLogs, DateTime today, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        if (TryGetCachedThreadUsage(paths, rolloutIndex, out List<CachedUsageEvent>? cachedEvents))
+        List<TokenUsageSignature> parentSignatures = [];
+        HashSet<string> responseIds = new(StringComparer.Ordinal);
+        var metadata = CodexRows([paths[0]]).FirstOrDefault(row => row.Kind == CodexKind.Metadata);
+        if (metadata is { Parent.Length: > 0, Time: { } cutoff })
         {
-            AddCachedUsage(cachedEvents, accumulator);
-            AppendSessionLogs(sessionLogs, cachedEvents, today);
-            return;
-        }
-
-        ReplayContext? context = ReadReplayContext(paths[0], cancellationToken);
-        IReadOnlyList<TokenUsageSignature>? parentSignatures = null;
-        IReadOnlyList<string> parentPaths = [];
-        if (context != null)
-        {
-            if (!rolloutIndex.TryGetValue(context.Value.ParentId, out parentPaths!)
-                || !TryLoadParentSignatures(parentPaths, context.Value.Cutoff, out parentSignatures, cancellationToken))
+            if (!rolloutIndex.TryGetValue(metadata.Parent, out var parentPaths) || !parentPaths.Any(path =>
+                m_CodexFiles.TryGetValue(LogicalCodexSessionPath(path), out var file) && (file.LastTime >= cutoff || file.Tail?.Time >= cutoff)))
             {
                 return;
             }
+
+            foreach (CodexRow parent in CodexRows(parentPaths))
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                if (parent.Time <= cutoff)
+                {
+                    if (parent.Kind == CodexKind.Snapshot)
+                    {
+                        parentSignatures.Add(new(parent.Total, parent.Last));
+                    }
+                    else if (parent.Kind == CodexKind.Request && parent.ResponseId != null)
+                    {
+                        responseIds.Add(parent.ResponseId);
+                    }
+                }
+            }
         }
 
+        int parentOffset = 0;
         string model = "unknown";
+        string billingTurn = "";
         string? activeTurnId = null;
         bool hasTurnContext = false;
         string? responseModel = null;
@@ -2015,228 +2020,156 @@ public sealed class TokenCostCollector
         DateTimeOffset? usageRecordEnd = null;
         TokenCounts? usageRecordCounts = null;
         TokenCounts? totalHighWater = null;
-        TokenUsageSnapshot? previousSnapshot = null;
+        TokenUsageSignature? previousSnapshot = null;
+        CodexServiceTier tier = CodexServiceTier.Standard;
+        HashSet<(string Turn, TokenCounts Counts)> requestMirrors = [];
+        HashSet<string> ledgerTurns = [];
         List<CachedUsageEvent> events = [];
-        int parentOffset = 0;
-        bool matchingReplay = parentSignatures?.Count > 0;
-        foreach (string path in paths)
+        foreach (CodexRow row in CodexRows(paths))
         {
             cancellationToken.ThrowIfCancellationRequested();
-            foreach (string line in ReadLinesShared(path, cancellationToken))
+            DateTimeOffset? time = row.Time;
+            string eventModel = string.IsNullOrEmpty(row.Model) ? model : NormalizeModel(row.Model);
+            string turn = row.TurnId ?? billingTurn;
+            switch (row.Kind)
             {
-                cancellationToken.ThrowIfCancellationRequested();
-                if (!line.Contains("\"turn_context\"", StringComparison.Ordinal)
-                    && !line.Contains("\"event_msg\"", StringComparison.Ordinal)
-                    && !line.Contains("\"response_item\"", StringComparison.Ordinal)
-                    && !line.Contains("\"token_usage_record\"", StringComparison.Ordinal)
-                    && !line.Contains("\"compacted\"", StringComparison.Ordinal))
-                {
+                case CodexKind.Metadata:
                     continue;
-                }
-
-                try
-                {
-                    using JsonDocument document = JsonDocument.Parse(line);
-                    JsonElement root = document.RootElement;
-                    string type = GetString(root, "type");
-                    JsonElement payload = GetObject(root, "payload");
-                    string eventType = GetString(payload, "type");
-                    bool hasTimestamp = DateTimeOffset.TryParse(GetString(root, "timestamp"), CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out DateTimeOffset timestamp);
-                    if (type == "event_msg" && eventType == "task_started")
-                    {
-                        string turnId = GetString(payload, "turn_id");
-                        activeTurnId = hasTimestamp && turnId.Length > 0 ? turnId : null;
-                        hasTurnContext = false;
-                        responseStart = activeTurnId != null ? timestamp : null;
-                        responseEnd = null;
-                        responseModel = null;
-                        usageRecordEnd = null;
-                        usageRecordCounts = null;
-                        continue;
-                    }
-
-                    if (type == "compacted" || type == "event_msg" && eventType is "task_complete" or "turn_aborted" or "context_compacted" or "error")
+                case CodexKind.Settings:
+                    tier = row.Tier;
+                    continue;
+                case CodexKind.Start:
+                    billingTurn = row.TurnId ?? "";
+                    activeTurnId = time != null ? row.TurnId : null;
+                    hasTurnContext = false;
+                    responseStart = time;
+                    responseEnd = usageRecordEnd = null;
+                    responseModel = null;
+                    continue;
+                case CodexKind.Stop:
+                    activeTurnId = null;
+                    hasTurnContext = false;
+                    responseStart = responseEnd = usageRecordEnd = null;
+                    responseModel = null;
+                    continue;
+                case CodexKind.Context:
+                    billingTurn = turn;
+                    model = eventModel;
+                    if (time == null || row.TurnId != activeTurnId || responseModel != null && responseModel != model)
                     {
                         activeTurnId = null;
                         hasTurnContext = false;
+                        responseStart = responseEnd = usageRecordEnd = null;
+                        responseModel = null;
+                    }
+                    else if (responseEnd == null)
+                    {
+                        hasTurnContext = true;
+                        responseStart = time;
+                    }
+                    continue;
+                case CodexKind.Input:
+                case CodexKind.Output:
+                    if (time == null || time < responseStart || time < responseEnd)
+                    {
                         responseStart = responseEnd = null;
                         responseModel = null;
-                        usageRecordEnd = null;
-                        usageRecordCounts = null;
-                        continue;
                     }
-
-                    if (type == "token_usage_record")
+                    else if (activeTurnId != null && hasTurnContext)
                     {
-                        JsonElement usage = GetObject(payload, "usage");
-                        if (hasTimestamp && HasAnyProperty(usage))
+                        if (row.Kind == CodexKind.Input && responseEnd == null)
                         {
-                            usageRecordEnd = timestamp;
-                            usageRecordCounts = ParseCounts(usage);
+                            responseStart = time;
                         }
-
-                        continue;
-                    }
-
-                    if (type == "turn_context")
-                    {
-                        string candidate = GetString(payload, "model");
-                        model = candidate.Length > 0 ? NormalizeModel(candidate) : model;
-                        if (!hasTimestamp || GetString(payload, "turn_id") != activeTurnId || responseModel != null && responseModel != model)
+                        if (row.Kind == CodexKind.Output && responseStart != null)
                         {
-                            activeTurnId = null;
-                            hasTurnContext = false;
-                            responseStart = responseEnd = null;
-                            responseModel = null;
-                            usageRecordEnd = null;
-                            usageRecordCounts = null;
-                        }
-                        else if (responseEnd == null)
-                        {
-                            hasTurnContext = true;
-                            responseStart = hasTimestamp ? timestamp : null;
-                        }
-
-                        continue;
-                    }
-
-                    if (type == "response_item" || type == "event_msg" && eventType == "user_message")
-                    {
-                        string role = GetString(payload, "role");
-                        bool isGenerated = type == "response_item" && (eventType == "reasoning" || eventType == "message" && role == "assistant" || eventType.EndsWith("_call", StringComparison.Ordinal));
-                        bool isInput = eventType is "function_call_output" or "custom_tool_call_output" or "agent_message" or "user_message"
-                            || eventType == "message" && role is "user" or "developer" or "system";
-                        if (!hasTimestamp || responseStart.HasValue && timestamp < responseStart.Value || responseEnd.HasValue && timestamp < responseEnd.Value)
-                        {
-                            responseStart = responseEnd = null;
-                            responseModel = null;
-                        }
-                        else if (activeTurnId != null && hasTurnContext && isGenerated && responseStart.HasValue)
-                        {
-                            if (lastTokenCount is { } previousCount
-                                && responseEnd == null
-                                && timestamp >= previousCount
-                                && (timestamp - previousCount).TotalMilliseconds <= SameFlushSlackMilliseconds)
+                            if (responseEnd == null && time >= lastTokenCount && (time - lastTokenCount)?.TotalMilliseconds <= SameFlushSlackMilliseconds)
                             {
                                 continue;
                             }
-
-                            responseEnd = timestamp;
+                            responseEnd = time;
                             responseModel ??= model;
                         }
-                        else if (activeTurnId != null && hasTurnContext && isInput && responseEnd == null)
-                        {
-                            responseStart = timestamp;
-                        }
-
-                        continue;
                     }
-
-                    if (type != "event_msg" || eventType != "token_count")
-                    {
-                        continue;
-                    }
-
-                    JsonElement info = GetObject(payload, "info");
-                    if (!HasUsageObject(info, "last_token_usage") && !HasUsageObject(info, "total_token_usage"))
-                    {
-                        continue;
-                    }
-
-                    string eventModel = GetString(info, "model");
-                    eventModel = eventModel.Length > 0 ? eventModel : GetString(info, "model_name");
-                    model = eventModel.Length > 0 ? NormalizeModel(eventModel) : model;
-                    bool isReplay = false;
-                    if (matchingReplay && TryParseTokenSignature(info, out TokenUsageSignature signature))
-                    {
-                        int match = FindSignature(parentSignatures!, parentOffset, signature, cancellationToken);
-                        if (match >= 0)
-                        {
-                            parentOffset = match + 1;
-                            isReplay = true;
-                        }
-                        else
-                        {
-                            matchingReplay = false;
-                        }
-                    }
-                    else
-                    {
-                        matchingReplay = false;
-                    }
-
-                    bool shouldBill = TryResolveCodexIncrement(info, ref totalHighWater, ref previousSnapshot, out TokenCounts increment);
-                    if (!isReplay && !shouldBill)
-                    {
-                        continue;
-                    }
-
-                    DateTimeOffset? windowEnd = usageRecordEnd is { } recordEnd
-                        && usageRecordCounts is { } recordCounts
-                        && TryGetUsageCounts(info, "last_token_usage", out TokenCounts lastUsage)
-                        && recordCounts == lastUsage
-                            ? recordEnd
-                            : responseEnd;
-                    long timedDurationMilliseconds = hasTimestamp && activeTurnId != null && responseStart.HasValue && windowEnd.HasValue
-                        && windowEnd.Value > responseStart.Value && windowEnd.Value <= timestamp
-                        ? (windowEnd.Value - responseStart.Value).Ticks / TimeSpan.TicksPerMillisecond
-                        : 0;
-                    string? timedModel = responseModel;
-                    if (hasTimestamp)
-                    {
-                        lastTokenCount = timestamp;
-                    }
-
-                    usageRecordEnd = null;
-                    usageRecordCounts = null;
-                    responseStart = hasTimestamp && activeTurnId != null ? timestamp : null;
-                    responseEnd = null;
-                    responseModel = null;
-                    if (isReplay
-                        || !shouldBill
-                        || !hasTimestamp)
-                    {
-                        continue;
-                    }
-
-                    // High water is already updated, so a later total-only delta does not absorb this usage.
-                    if (IsExcludedUsageModel(model))
-                    {
-                        continue;
-                    }
-
-                    decimal? costUsd = CalculateCost(pricing, model, increment, timestamp);
-                    bool hasTimedOutput = timedDurationMilliseconds > 0 && timedModel == model && increment.Output > 0
-                        && TryGetUsageCounts(info, "last_token_usage", out TokenCounts last) && last == increment;
-                    long timedOutputTokens = 0;
-                    if (hasTimedOutput)
-                    {
-                        TryPairEstimatedSpeed(increment.Output, timedDurationMilliseconds, out timedOutputTokens, out timedDurationMilliseconds);
-                    }
-                    else
-                    {
-                        timedDurationMilliseconds = 0;
-                    }
-
-                    events.Add(new CachedUsageEvent(timestamp, increment.Total, costUsd, model, increment.CacheReadTokens, increment.CacheableInputTokens,
-                                                   timedOutputTokens, timedDurationMilliseconds));
-                    accumulator.Add(timestamp, increment.Total, costUsd, model, increment.CacheReadTokens, increment.CacheableInputTokens, timedOutputTokens, timedDurationMilliseconds);
-                }
-                catch (JsonException)
-                {
-                    // Codex can leave a partially written final JSONL line while a session is active.
-                    activeTurnId = null;
-                    hasTurnContext = false;
-                    responseStart = responseEnd = null;
-                    responseModel = null;
-                    usageRecordEnd = null;
-                    usageRecordCounts = null;
-                }
+                    continue;
             }
+
+            TokenCounts? last = row.Last?.ToCounts();
+            TokenCounts increment;
+            DateTimeOffset? windowEnd;
+            if (row.Kind == CodexKind.Request)
+            {
+                if (time == null || last is not { HasUsage: true } request)
+                {
+                    continue;
+                }
+                if (string.IsNullOrEmpty(row.ResponseId))
+                {
+                    usageRecordEnd = time;
+                    usageRecordCounts = request;
+                    continue;
+                }
+
+                // WHY: Request totals also include compaction. The legacy snapshot high-water belongs to a different counter.
+                ledgerTurns.Add(turn);
+                requestMirrors.Add((turn, request));
+                if (!responseIds.Add(row.ResponseId))
+                {
+                    continue;
+                }
+                increment = request;
+                windowEnd = time;
+            }
+            else
+            {
+                model = eventModel;
+                TokenCounts? total = row.Total?.ToCounts();
+                increment = last ?? total?.Subtract(totalHighWater.GetValueOrDefault()) ?? default;
+                if (total != null)
+                {
+                    totalHighWater = totalHighWater.GetValueOrDefault().RaiseHighWater(total.Value);
+                }
+                var signature = new TokenUsageSignature(row.Total, row.Last);
+                bool duplicate = previousSnapshot == signature;
+                previousSnapshot = signature;
+                if (parentOffset < parentSignatures.Count)
+                {
+                    int match = FindSignature(parentSignatures, parentOffset, signature, cancellationToken);
+                    parentOffset = match >= 0 ? match + 1 : parentSignatures.Count;
+                    if (match >= 0)
+                    {
+                        continue;
+                    }
+                }
+                if (duplicate || !increment.HasUsage || (last != null ? requestMirrors.Remove((turn, increment)) : ledgerTurns.Contains(turn)))
+                {
+                    continue;
+                }
+                windowEnd = usageRecordEnd != null && last == usageRecordCounts ? usageRecordEnd : responseEnd;
+            }
+
+            bool currentResponse = activeTurnId != null && (row.TurnId == null || row.TurnId == activeTurnId);
+            long duration = currentResponse && responseStart != null && windowEnd > responseStart && windowEnd <= time && responseModel == eventModel && last == increment
+                ? (windowEnd.Value - responseStart.Value).Ticks / TimeSpan.TicksPerMillisecond : 0;
+            TryPairEstimatedSpeed(increment.Output, duration, out long timedOutput, out duration);
+            if (row.TurnId == null || currentResponse)
+            {
+                responseStart = activeTurnId != null ? time : null;
+                responseEnd = usageRecordEnd = null;
+                usageRecordCounts = null;
+                responseModel = null;
+                lastTokenCount = time;
+            }
+            if (time is not { } timestamp || IsExcludedUsageModel(eventModel))
+            {
+                continue;
+            }
+            decimal? cost = CalculateCost(pricing, eventModel, increment, timestamp, tier, allowLongContext: last.HasValue);
+            events.Add(new(timestamp, increment.Total, cost, eventModel, increment.CacheReadTokens, increment.CacheableInputTokens, timedOutput, duration));
         }
 
-        StoreCachedThreadUsage([.. paths, .. parentPaths], context?.ParentId, events);
-        AppendSessionLogs(sessionLogs, events, today);
+        AddCachedUsage(events, accumulator, cancellationToken);
+        AppendSessionLogs(sessionLogs, events, today, cancellationToken);
     }
 
     /// <summary>
@@ -2294,32 +2227,71 @@ public sealed class TokenCostCollector
     /// <summary>
     /// Calculates API-equivalent cost for one model usage event.
     /// </summary>
-    private static decimal? CalculateCost(Dictionary<string, ModelPricing> pricing, string model, TokenCounts counts, DateTimeOffset timestamp)
+    private static decimal? CalculateCost(
+        Dictionary<string, ModelPricing> pricing,
+        string model,
+        TokenCounts counts,
+        DateTimeOffset timestamp,
+        CodexServiceTier serviceTier = CodexServiceTier.Standard,
+        bool allowLongContext = false)
     {
         if (!TryFindPricing(pricing, model, out ModelPricing modelPricing))
         {
             return null;
         }
 
-        decimal input = modelPricing.Input;
-        decimal cachedInput = modelPricing.CachedInput;
-        decimal output = modelPricing.Output;
-        foreach (PricingPeriod period in modelPricing.Periods)
-        {
-            if (!PeriodMatches(period, timestamp))
-            {
-                continue;
-            }
-
-            input = period.Input;
-            cachedInput = period.CachedInput;
-            output = period.Output;
-            break;
-        }
-
+        RateTier rate = ResolveRateTier(modelPricing, counts.Input, timestamp, serviceTier, allowLongContext);
         long cached = Math.Min(counts.CachedInput, counts.Input);
         long freshInput = counts.Input - cached;
-        return (freshInput * input + cached * cachedInput + counts.Output * output) / 1_000_000m;
+        return (freshInput * rate.Input + cached * rate.CachedInput + counts.Output * rate.Output) / 1_000_000m;
+    }
+
+    private static RateTier ResolveRateTier(
+        ModelPricing modelPricing,
+        long promptInputTokens,
+        DateTimeOffset timestamp,
+        CodexServiceTier serviceTier,
+        bool allowLongContext)
+    {
+        if (allowLongContext && modelPricing.LongContext is { } longContext && promptInputTokens > longContext.Threshold)
+        {
+            return serviceTier switch
+            {
+                CodexServiceTier.Fast => longContext.Fast ?? longContext.Standard,
+                CodexServiceTier.Ultrafast => longContext.Ultrafast ?? longContext.Standard,
+                _ => longContext.Standard,
+            };
+        }
+
+        if (serviceTier == CodexServiceTier.Fast && modelPricing.Fast is { } fast)
+        {
+            return fast;
+        }
+
+        if (serviceTier == CodexServiceTier.Ultrafast && modelPricing.Ultrafast is { } ultrafast)
+        {
+            return ultrafast;
+        }
+
+        foreach (PricingPeriod period in modelPricing.Periods)
+        {
+            if (PeriodMatches(period, timestamp))
+            {
+                return period.Rates;
+            }
+        }
+
+        return modelPricing.Standard;
+    }
+
+    private static RateTier? ReadRates(JsonElement value)
+    {
+        if (value.ValueKind == JsonValueKind.Object && TryGetDecimalProperty(value, "input", out decimal input) &&
+            TryGetDecimalProperty(value, "cachedInput", out decimal cached) && TryGetDecimalProperty(value, "output", out decimal output))
+        {
+            return new RateTier(input, cached, output);
+        }
+        return null;
     }
 
     /// <summary>
@@ -2335,10 +2307,7 @@ public sealed class TokenCostCollector
         List<PricingPeriod> result = [];
         foreach (JsonElement period in periods.EnumerateArray())
         {
-            if (period.ValueKind != JsonValueKind.Object ||
-                !TryGetDecimalProperty(period, "input", out decimal input) ||
-                !TryGetDecimalProperty(period, "cachedInput", out decimal cachedInput) ||
-                !TryGetDecimalProperty(period, "output", out decimal output) ||
+            if (ReadRates(period) is not { } rates ||
                 !TryGetOptionalClock(period, "startUtc", TimeSpan.Zero, out TimeSpan startUtc) ||
                 !TryGetOptionalClock(period, "endUtc", TimeSpan.FromHours(24), out TimeSpan endUtc))
             {
@@ -2374,7 +2343,7 @@ public sealed class TokenCostCollector
                 daysUtc = [.. parsed];
             }
 
-            result.Add(new PricingPeriod(input, cachedInput, output, daysUtc, startUtc, endUtc));
+            result.Add(new PricingPeriod(rates, daysUtc, startUtc, endUtc));
         }
 
         return [.. result];
@@ -2491,115 +2460,6 @@ public sealed class TokenCostCollector
     }
 
     /// <summary>
-    /// Loads parent token signatures when the stitched parent log has already reached the child fork time.
-    /// </summary>
-    private static bool TryLoadParentSignatures(
-        IReadOnlyList<string> parentPaths,
-        DateTimeOffset cutoff,
-        out IReadOnlyList<TokenUsageSignature> signatures,
-        CancellationToken cancellationToken)
-    {
-        signatures = [];
-        List<TokenUsageSignature> result = [];
-        DateTimeOffset? lastTimestamp = null;
-        foreach (string path in parentPaths)
-        {
-            foreach (string line in ReadLinesShared(path, cancellationToken))
-            {
-                cancellationToken.ThrowIfCancellationRequested();
-                if (!line.Contains("\"timestamp\"", StringComparison.Ordinal))
-                {
-                    continue;
-                }
-
-                try
-                {
-                    using JsonDocument document = JsonDocument.Parse(line);
-                    JsonElement root = document.RootElement;
-                    if (!DateTimeOffset.TryParse(GetString(root, "timestamp"), CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out DateTimeOffset timestamp))
-                    {
-                        continue;
-                    }
-
-                    lastTimestamp = lastTimestamp is { } previous && previous > timestamp ? previous : timestamp;
-                    JsonElement payload = GetObject(root, "payload");
-                    if (GetString(root, "type") != "event_msg"
-                        || GetString(payload, "type") != "token_count"
-                        || timestamp > cutoff
-                        || !TryParseTokenSignature(GetObject(payload, "info"), out TokenUsageSignature signature))
-                    {
-                        continue;
-                    }
-
-                    result.Add(signature);
-                }
-                catch (JsonException)
-                {
-                    // Active parent rollouts can also end with a partially written JSONL line.
-                }
-            }
-        }
-
-        if (lastTimestamp == null || lastTimestamp < cutoff)
-        {
-            return false;
-        }
-
-        signatures = result;
-        return true;
-    }
-
-    /// <summary>
-    /// Reads the explicit parent identity and fork timestamp from a rollout.
-    /// </summary>
-    private static ReplayContext? ReadReplayContext(string path, CancellationToken cancellationToken)
-    {
-        foreach (string line in ReadLinesShared(path, cancellationToken))
-        {
-            cancellationToken.ThrowIfCancellationRequested();
-            if (!line.Contains("\"session_meta\"", StringComparison.Ordinal))
-            {
-                continue;
-            }
-
-            try
-            {
-                using JsonDocument document = JsonDocument.Parse(line);
-                JsonElement root = document.RootElement;
-                JsonElement payload = GetObject(root, "payload");
-                if (GetString(root, "type") != "session_meta"
-                    || !DateTimeOffset.TryParse(GetString(root, "timestamp"), CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out DateTimeOffset cutoff))
-                {
-                    return null;
-                }
-
-                string forkedFrom = GetString(payload, "forked_from_id");
-                string spawnedFrom = GetString(GetObject(GetObject(GetObject(payload, "source"), "subagent"), "thread_spawn"), "parent_thread_id");
-                if (forkedFrom.Length > 0 && spawnedFrom.Length > 0 && forkedFrom != spawnedFrom)
-                {
-                    return null;
-                }
-
-                string parentId = forkedFrom.Length > 0 ? forkedFrom : spawnedFrom;
-                if (parentId.Length == 0)
-                {
-                    string id = GetString(payload, "id");
-                    string sessionId = GetString(payload, "session_id");
-                    parentId = sessionId.Length > 0 && sessionId != id ? sessionId : string.Empty;
-                }
-
-                return parentId.Length > 0 ? new ReplayContext(parentId, cutoff) : null;
-            }
-            catch (JsonException)
-            {
-                return null;
-            }
-        }
-
-        return null;
-    }
-
-    /// <summary>
     /// Finds a child token signature in the remaining ordered parent sequence.
     /// </summary>
     private static int FindSignature(IReadOnlyList<TokenUsageSignature> signatures, int start, TokenUsageSignature target, CancellationToken cancellationToken)
@@ -2616,65 +2476,14 @@ public sealed class TokenCostCollector
         return -1;
     }
 
-    /// <summary>
-    /// Reads an active Codex JSONL file without blocking its writer. Compressed rollouts are zstd frames of the same JSONL.
-    /// </summary>
     private static IEnumerable<string> ReadLinesShared(string path, CancellationToken cancellationToken)
     {
-        bool compressed = IsCompressedCodexSession(path);
-        FileStream stream;
-        try
+        using FileStream stream = new(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+        using StreamReader reader = new(stream);
+        while (reader.ReadLine() is { } line)
         {
-            stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
-        }
-        catch (Exception exception) when (compressed && exception is not OperationCanceledException)
-        {
-            yield break;
-        }
-
-        using (stream)
-        {
-            Stream content = stream;
-            DecompressionStream? decompressed = null;
-            if (compressed)
-            {
-                try
-                {
-                    decompressed = new DecompressionStream(stream);
-                    content = decompressed;
-                }
-                catch (Exception exception) when (exception is not OperationCanceledException)
-                {
-                    yield break;
-                }
-            }
-
-            using (decompressed)
-            using (StreamReader reader = new(content, leaveOpen: true))
-            {
-                while (TryReadSessionLine(reader, compressed, out string? line))
-                {
-                    cancellationToken.ThrowIfCancellationRequested();
-                    yield return line;
-                }
-            }
-        }
-    }
-
-    /// <summary>
-    /// Reads one JSONL line. A damaged compressed rollout stops that file instead of failing every session.
-    /// </summary>
-    private static bool TryReadSessionLine(StreamReader reader, bool compressed, [NotNullWhen(true)] out string? line)
-    {
-        try
-        {
-            line = reader.ReadLine();
-            return line != null;
-        }
-        catch (Exception exception) when (compressed && exception is not OperationCanceledException)
-        {
-            line = null;
-            return false;
+            cancellationToken.ThrowIfCancellationRequested();
+            yield return line;
         }
     }
 
@@ -2771,68 +2580,6 @@ public sealed class TokenCostCollector
     }
 
     /// <summary>
-    /// Resolves one Codex token_count event to a billed increment.
-    /// </summary>
-    private static bool TryResolveCodexIncrement(
-        JsonElement info,
-        ref TokenCounts? totalHighWater,
-        ref TokenUsageSnapshot? previousSnapshot,
-        out TokenCounts increment)
-    {
-        bool hasLast = TryGetUsageCounts(info, "last_token_usage", out TokenCounts last);
-        bool hasTotal = TryGetUsageCounts(info, "total_token_usage", out TokenCounts total);
-        increment = default;
-        if (!hasLast && !hasTotal)
-        {
-            return false;
-        }
-
-        TokenUsageSnapshot snapshot = new(hasLast ? last : null, hasTotal ? total : null);
-        bool duplicate = previousSnapshot == snapshot;
-        previousSnapshot = snapshot;
-        if (hasLast && last.HasUsage)
-        {
-            increment = last;
-        }
-        else if (hasTotal)
-        {
-            increment = totalHighWater is { } water ? total.Subtract(water) : total;
-        }
-
-        if (hasTotal)
-        {
-            totalHighWater = totalHighWater is { } water ? water.RaiseHighWater(total) : total;
-        }
-
-        return !duplicate && increment.HasUsage;
-    }
-
-    /// <summary>
-    /// Reads a non-empty Codex usage object into token counters.
-    /// </summary>
-    private static bool TryGetUsageCounts(JsonElement parent, string name, out TokenCounts counts)
-    {
-        counts = default;
-        JsonElement value = GetObject(parent, name);
-        if (value.ValueKind != JsonValueKind.Object || !HasAnyProperty(value))
-        {
-            return false;
-        }
-
-        counts = ParseCounts(value);
-        return true;
-    }
-
-    /// <summary>
-    /// Returns whether a JSON object exists and contains at least one property.
-    /// </summary>
-    private static bool HasUsageObject(JsonElement parent, string name)
-    {
-        JsonElement value = GetObject(parent, name);
-        return value.ValueKind == JsonValueKind.Object && HasAnyProperty(value);
-    }
-
-    /// <summary>
     /// Returns whether a JSON object has any properties.
     /// </summary>
     private static bool HasAnyProperty(JsonElement value)
@@ -2846,34 +2593,11 @@ public sealed class TokenCostCollector
     }
 
     /// <summary>
-    /// Parses cumulative token counters from a token count event.
-    /// </summary>
-    private static TokenCounts ParseCounts(JsonElement value)
-    {
-        return new TokenCounts(
-            GetInt64(value, "input_tokens"),
-            GetInt64(value, "cached_input_tokens", GetInt64(value, "cache_read_input_tokens")),
-            GetInt64(value, "output_tokens"));
-    }
-
-    /// <summary>
-    /// Parses the complete token counters used to identify replayed parent events.
-    /// </summary>
-    private static bool TryParseTokenSignature(JsonElement info, out TokenUsageSignature signature)
-    {
-        TokenCounterSignature? total = ParseCounterSignature(info, "total_token_usage");
-        TokenCounterSignature? last = ParseCounterSignature(info, "last_token_usage");
-        signature = new TokenUsageSignature(total, last);
-        return total != null || last != null;
-    }
-
-    /// <summary>
     /// Parses one optional token counter object without replacing absent fields with zero.
     /// </summary>
-    private static TokenCounterSignature? ParseCounterSignature(JsonElement value, string name)
+    private static TokenCounterSignature? ReadCounterSignature(JsonElement counters)
     {
-        JsonElement counters = GetObject(value, name);
-        return counters.ValueKind == JsonValueKind.Object
+        return counters.ValueKind == JsonValueKind.Object && HasAnyProperty(counters)
             ? new TokenCounterSignature(
                 GetNullableInt64(counters, "input_tokens"),
                 GetNullableInt64(counters, "cached_input_tokens") ?? GetNullableInt64(counters, "cache_read_input_tokens"),
@@ -2956,90 +2680,6 @@ public sealed class TokenCostCollector
     }
 
     /// <summary>
-    /// Returns cached usage when the thread and its replay parent still match their stored fingerprints.
-    /// </summary>
-    private bool TryGetCachedThreadUsage(string[] paths, Dictionary<string, IReadOnlyList<string>> rolloutIndex, [NotNullWhen(true)] out List<CachedUsageEvent>? events)
-    {
-        events = null;
-        if (!m_FileUsageCache.TryGetValue(paths[0], out CachedFileUsage? cached))
-        {
-            return false;
-        }
-
-        if (cached.ParentId != null)
-        {
-            if (!rolloutIndex.TryGetValue(cached.ParentId, out IReadOnlyList<string>? parentPaths))
-            {
-                return false;
-            }
-            paths = [.. paths, .. parentPaths];
-        }
-        if (cached.Files.Length != paths.Length)
-        {
-            return false;
-        }
-
-        for (int index = 0; index < paths.Length; index++)
-        {
-            FileFingerprint fingerprint = cached.Files[index];
-            if (!string.Equals(fingerprint.Path, paths[index], StringComparison.OrdinalIgnoreCase)
-                || !TryGetFileFingerprint(paths[index], out long length, out DateTime lastWriteUtc)
-                || fingerprint.Length != length
-                || fingerprint.LastWriteUtc != lastWriteUtc)
-            {
-                return false;
-            }
-        }
-
-        events = cached.Events;
-        return true;
-    }
-
-    /// <summary>
-    /// Stores parsed usage for the current fingerprints of every stitched page.
-    /// </summary>
-    private void StoreCachedThreadUsage(string[] paths, string? parentId, List<CachedUsageEvent> events)
-    {
-        FileFingerprint[] files = new FileFingerprint[paths.Length];
-        for (int index = 0; index < paths.Length; index++)
-        {
-            if (!TryGetFileFingerprint(paths[index], out long length, out DateTime lastWriteUtc))
-            {
-                return;
-            }
-
-            files[index] = new FileFingerprint(paths[index], length, lastWriteUtc);
-        }
-
-        m_FileUsageCache[paths[0]] = new CachedFileUsage
-        {
-            Files = files,
-            ParentId = parentId,
-            Events = events,
-        };
-    }
-
-    /// <summary>
-    /// Drops cached files that were not seen in the current collection.
-    /// </summary>
-    private void PruneFileUsageCache(HashSet<string> seenFiles)
-    {
-        List<string> stale = [];
-        foreach (string path in m_FileUsageCache.Keys)
-        {
-            if (!seenFiles.Contains(path))
-            {
-                stale.Add(path);
-            }
-        }
-
-        foreach (string path in stale)
-        {
-            m_FileUsageCache.Remove(path);
-        }
-    }
-
-    /// <summary>
     /// Reads the length and UTC write time of a local usage file.
     /// </summary>
     private static bool TryGetFileFingerprint(string path, out long length, out DateTime lastWriteUtc)
@@ -3082,24 +2722,25 @@ public sealed class TokenCostCollector
     {
         public required FileFingerprint[] Files { get; init; }
 
-        public string? ParentId { get; init; }
-
         public required List<CachedUsageEvent> Events { get; init; }
     }
 
-    private readonly record struct ModelPricing(decimal Input, decimal CachedInput, decimal Output, PricingPeriod[] Periods);
+    private readonly record struct RateTier(decimal Input, decimal CachedInput, decimal Output);
 
-    private readonly record struct PricingPeriod(decimal Input, decimal CachedInput, decimal Output, DayOfWeek[]? DaysUtc, TimeSpan StartUtc, TimeSpan EndUtc);
+    private readonly record struct LongContextPricing(long Threshold, RateTier Standard, RateTier? Fast, RateTier? Ultrafast);
+
+    private readonly record struct ModelPricing(RateTier Standard, PricingPeriod[] Periods, RateTier? Fast, RateTier? Ultrafast, LongContextPricing? LongContext);
+
+    private readonly record struct PricingPeriod(RateTier Rates, DayOfWeek[]? DaysUtc, TimeSpan StartUtc, TimeSpan EndUtc);
 
     private readonly record struct GrokTurnUsage(TokenCounts Counts, decimal? CostUsd, DateTimeOffset Timestamp, string Model, long TimedOutputTokens, long TimedDurationMilliseconds, bool HasUnpricedUsage);
 
-    private readonly record struct ReplayContext(string ParentId, DateTimeOffset Cutoff);
-
-    private readonly record struct TokenCounterSignature(long? Input, long? CachedInput, long? Output, long? ReasoningOutput, long? Total);
+    private sealed record TokenCounterSignature(long? Input, long? CachedInput, long? Output, long? ReasoningOutput, long? Total)
+    {
+        public TokenCounts ToCounts() => new(Input ?? 0, CachedInput ?? 0, Output ?? 0);
+    }
 
     private readonly record struct TokenUsageSignature(TokenCounterSignature? Total, TokenCounterSignature? Last);
-
-    private readonly record struct TokenUsageSnapshot(TokenCounts? Last, TokenCounts? Total);
 
     private readonly record struct TokenCounts(long Input, long CachedInput, long Output)
     {

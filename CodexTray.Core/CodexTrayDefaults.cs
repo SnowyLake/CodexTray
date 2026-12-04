@@ -18,6 +18,7 @@ public static class CodexTrayDefaults
     public const string SettingsDamagedFilePrefix = "settings.damaged-";
     public const string ModelPricingFileName = "model-pricing.json";
     public const string CursorUsageCacheFileName = "cursor-usage-cache.json.gz";
+    public const string CodexUsageCacheFileName = "codex-usage-cache.json.gz";
     public const string ResourcesDirectoryName = "Resources";
     public const string StartupRunValueName = "CodexTray";
     public const string PluginFileName = "CodexTray.json";
