@@ -2773,6 +2773,7 @@ internal static class Program
         AssertPricingPeriod(proPeriods[1], 1.32m, 0.044m, 3.96m, "1,2,3,4,5", "06:00", "10:00", "deepseek-v4-pro afternoon peak");
         (string Model, decimal Input, decimal CachedInput, decimal Output)[] textModelPrices =
         {
+            ("gemini-helium", 1.5m, 0.075m, 7.5m),
             ("gemini-4-argon", 4m, 0.2m, 20m),
             ("gemini-4-carbon", 4m, 0.2m, 20m),
             ("gemini-4-neon", 3m, 0.15m, 15m),
@@ -2820,6 +2821,10 @@ internal static class Program
             if (expected.Model == "gemini-3.1-flash-lite")
             {
                 names.Add("gemini-3.1-flash-lite-preview");
+            }
+            if (expected.Model == "gemini-helium")
+            {
+                names.Add("gemini-helium-xhigh");
             }
             if (expected.Model == "gemini-4-neon")
             {
