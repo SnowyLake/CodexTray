@@ -724,7 +724,7 @@ internal sealed partial class TrayPopupWindow : Window
         }
     }
 
-    private static bool IsTextTrimmed(Controls.TextBlock textBlock)
+    internal static bool IsTextTrimmed(Controls.TextBlock textBlock)
     {
         if (string.IsNullOrEmpty(textBlock.Text) || textBlock.ActualWidth <= 0)
         {

@@ -3086,7 +3086,8 @@ internal static class Program
                 foreach (string model in models)
                 {
                     System.Windows.Controls.TextBlock row = VisibleBlock(blocks, model);
-                    AssertTrue(row.ToolTip == null, $"{model} has no tooltip");
+                    AssertEqual(model, row.ToolTip, $"{model} binds the full name as tooltip");
+                    AssertTrue(!TrayPopupWindow.IsTextTrimmed(row), $"{model} suppresses tooltip when fully visible");
                     double textWidth = TextWidth(row);
                     AssertTrue(row.ActualWidth >= textWidth, $"{model} is fully visible");
                     System.Windows.FrameworkElement rowItem = (System.Windows.FrameworkElement)System.Windows.Media.VisualTreeHelper.GetParent(System.Windows.Media.VisualTreeHelper.GetParent(row));
@@ -3102,6 +3103,18 @@ internal static class Program
                 columns = (System.Windows.Controls.Grid)System.Windows.Media.VisualTreeHelper.GetParent(modelCell);
                 AssertEqual(modelColumn, columns.ColumnDefinitions[2].ActualWidth, "short names keep the model column fixed");
                 AssertEqual(gapAfterSpeed, columns.ColumnDefinitions[5].ActualWidth, "changing rows keeps column spacing fixed");
+
+                viewModel.UpdateTokenCost(new TokenCostStatistics
+                {
+                    SessionLogs = [new SessionLogEntry { Timestamp = new DateTimeOffset(2026, 10, 27, 21, 0, 0, TimeSpan.FromHours(8)), Model = "gemini-helium-xhigh", CostUsd = 0.0123m }],
+                });
+                Layout();
+                Layout();
+                blocks.Clear();
+                CollectTextBlocks(content, blocks);
+                System.Windows.Controls.TextBlock longModelCell = VisibleBlock(blocks, "gemini-helium-xhigh");
+                AssertEqual("gemini-helium-xhigh", longModelCell.ToolTip, "truncated model binds the full name as tooltip");
+                AssertTrue(TrayPopupWindow.IsTextTrimmed(longModelCell), "truncated model enables tooltip");
 
                 viewModel.CodexSessionLogs.ToggleCommand.Execute(null);
                 Layout();
