@@ -113,8 +113,8 @@ public sealed class CodexUsageCollector
         UsageLimit weekly = BuildOfficialLimitFromRateLimit("weekly", rateLimit, k_WeeklyWindowSeconds, now);
 
         session.ResetLabel = useAbsoluteResetTime
-            ? FormatResetClock(session.ResetsAt, now)
-            : FormatSessionResetLabel(session.ResetsAt, now);
+            ? UsageLimit.FormatResetClock(session.ResetsAt, now)
+            : UsageLimit.FormatSessionResetLabel(session.ResetsAt, now);
         weekly.ResetLabel = useAbsoluteResetTime
             ? UsageLimit.FormatResetDate(weekly.ResetsAt, now)
             : UsageLimit.FormatResetLabel(weekly.ResetsAt, now);
@@ -246,7 +246,7 @@ public sealed class CodexUsageCollector
     /// </summary>
     private static UsageLimit BuildOfficialLimit(string name, JsonElement data, DateTimeOffset now)
     {
-        int usedPercent = ClampPercent((int)Math.Round(GetDoubleProperty(data, "used_percent", 0.0), MidpointRounding.AwayFromZero));
+        int usedPercent = Math.Clamp((int)Math.Round(GetDoubleProperty(data, "used_percent", 0.0), MidpointRounding.AwayFromZero), 0, 100);
         long resetsAt = GetInt64Property(data, "reset_at", 0);
         int windowMinutes = GetInt32Property(data, "limit_window_seconds", 0) / 60;
         return new UsageLimit
@@ -257,7 +257,7 @@ public sealed class CodexUsageCollector
             WindowMinutes = windowMinutes,
             ResetsAt = resetsAt,
             ResetAtLocal = FormatResetLocal(resetsAt, now),
-            ResetTime = FormatResetClock(resetsAt, now),
+            ResetTime = UsageLimit.FormatResetClock(resetsAt, now),
         };
     }
 
@@ -333,34 +333,6 @@ public sealed class CodexUsageCollector
     }
 
     /// <summary>
-    /// Formats the reset epoch as a local clock label.
-    /// </summary>
-    private static string FormatResetClock(long epochSeconds, DateTimeOffset now)
-    {
-        if (epochSeconds <= 0)
-        {
-            return "unknown";
-        }
-
-        return DateTimeOffset.FromUnixTimeSeconds(epochSeconds).ToOffset(now.Offset).ToString("HH:mm", CultureInfo.InvariantCulture);
-    }
-
-    /// <summary>
-    /// Formats the session reset as a countdown label.
-    /// </summary>
-    private static string FormatSessionResetLabel(long epochSeconds, DateTimeOffset now)
-    {
-        if (epochSeconds <= 0)
-        {
-            return "unknown";
-        }
-
-        TimeSpan remaining = UsageLimit.GetRemainingTime(epochSeconds, now);
-        long hours = (long)Math.Floor(remaining.TotalHours);
-        return string.Create(CultureInfo.InvariantCulture, $"{hours}h{remaining.Minutes:D2}m");
-    }
-
-    /// <summary>
     /// Formats the reset epoch as a local timestamp.
     /// </summary>
     private static string FormatResetLocal(long epochSeconds, DateTimeOffset now)
@@ -374,78 +346,20 @@ public sealed class CodexUsageCollector
         return value.Length >= 3 ? value.Remove(value.Length - 3, 1) : value;
     }
 
-    /// <summary>
-    /// Clamps a percentage value into the display range.
-    /// </summary>
-    private static int ClampPercent(int value)
-    {
-        return Math.Max(0, Math.Min(100, value));
-    }
+    private static JsonElement GetObjectProperty(JsonElement element, string name) =>
+        element.ValueKind == JsonValueKind.Object && element.TryGetProperty(name, out JsonElement value) && value.ValueKind == JsonValueKind.Object ? value : default;
 
-    /// <summary>
-    /// Gets an object property or an empty element.
-    /// </summary>
-    private static JsonElement GetObjectProperty(JsonElement element, string name)
-    {
-        if (element.ValueKind == JsonValueKind.Object && element.TryGetProperty(name, out JsonElement value) && value.ValueKind == JsonValueKind.Object)
-        {
-            return value;
-        }
+    private static string GetStringProperty(JsonElement element, string name, string defaultValue) =>
+        element.ValueKind == JsonValueKind.Object && element.TryGetProperty(name, out JsonElement value) && value.ValueKind == JsonValueKind.String ? value.GetString() ?? defaultValue : defaultValue;
 
-        return default;
-    }
+    private static double GetDoubleProperty(JsonElement element, string name, double defaultValue) =>
+        element.ValueKind == JsonValueKind.Object && element.TryGetProperty(name, out JsonElement value) && value.TryGetDouble(out double result) ? result : defaultValue;
 
-    /// <summary>
-    /// Gets a string property from a JSON object.
-    /// </summary>
-    private static string GetStringProperty(JsonElement element, string name, string defaultValue)
-    {
-        if (element.ValueKind == JsonValueKind.Object && element.TryGetProperty(name, out JsonElement value) && value.ValueKind == JsonValueKind.String)
-        {
-            return value.GetString() ?? defaultValue;
-        }
+    private static int GetInt32Property(JsonElement element, string name, int defaultValue) =>
+        element.ValueKind == JsonValueKind.Object && element.TryGetProperty(name, out JsonElement value) && value.TryGetInt32(out int result) ? result : defaultValue;
 
-        return defaultValue;
-    }
-
-    /// <summary>
-    /// Gets a double property from a JSON object.
-    /// </summary>
-    private static double GetDoubleProperty(JsonElement element, string name, double defaultValue)
-    {
-        if (element.ValueKind == JsonValueKind.Object && element.TryGetProperty(name, out JsonElement value) && value.TryGetDouble(out double result))
-        {
-            return result;
-        }
-
-        return defaultValue;
-    }
-
-    /// <summary>
-    /// Gets an integer property from a JSON object.
-    /// </summary>
-    private static int GetInt32Property(JsonElement element, string name, int defaultValue)
-    {
-        if (element.ValueKind == JsonValueKind.Object && element.TryGetProperty(name, out JsonElement value) && value.TryGetInt32(out int result))
-        {
-            return result;
-        }
-
-        return defaultValue;
-    }
-
-    /// <summary>
-    /// Gets a long integer property from a JSON object.
-    /// </summary>
-    private static long GetInt64Property(JsonElement element, string name, long defaultValue)
-    {
-        if (element.ValueKind == JsonValueKind.Object && element.TryGetProperty(name, out JsonElement value) && value.TryGetInt64(out long result))
-        {
-            return result;
-        }
-
-        return defaultValue;
-    }
+    private static long GetInt64Property(JsonElement element, string name, long defaultValue) =>
+        element.ValueKind == JsonValueKind.Object && element.TryGetProperty(name, out JsonElement value) && value.TryGetInt64(out long result) ? result : defaultValue;
 
     private sealed record CodexCredentials(string AccessToken, string AccountId, string? Error)
     {

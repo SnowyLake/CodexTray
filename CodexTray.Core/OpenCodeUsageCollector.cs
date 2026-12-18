@@ -228,9 +228,7 @@ public sealed class OpenCodeUsageCollector
         UsageLimit? session = snapshot.IsAvailable ? snapshot.Session : null;
         if (session == null || session.WindowMinutes <= 0)
         {
-            return new OpenCodePluginUsage(
-                new UsageLimit { Name = "session", UsedPercent = 100, RemainingPercent = 0 },
-                CodexTrayDefaults.UnavailableDisplay);
+            return new OpenCodePluginUsage(UsageLimit.Unavailable("session"), CodexTrayDefaults.UnavailableDisplay);
         }
 
         int remainingPercent = Math.Clamp(session.RemainingPercent, 0, 100);
@@ -250,29 +248,8 @@ public sealed class OpenCodeUsageCollector
     /// <summary>
     /// Formats a reset label for one OpenCode quota window according to absolute or countdown display mode.
     /// </summary>
-    public static string FormatResetLabel(UsageLimit limit, bool useAbsoluteResetTime, DateTimeOffset now)
-    {
-        if (limit.ResetsAt <= 0)
-        {
-            return "unknown";
-        }
-
-        if (limit.WindowMinutes > 0 && limit.WindowMinutes <= k_FiveHourWindowMinutes)
-        {
-            if (useAbsoluteResetTime)
-            {
-                return DateTimeOffset.FromUnixTimeSeconds(limit.ResetsAt).ToOffset(now.Offset).ToString("HH:mm", CultureInfo.InvariantCulture);
-            }
-
-            TimeSpan remaining = UsageLimit.GetRemainingTime(limit.ResetsAt, now);
-            long hours = (long)Math.Floor(remaining.TotalHours);
-            return string.Create(CultureInfo.InvariantCulture, $"{hours}h{remaining.Minutes:D2}m");
-        }
-
-        return useAbsoluteResetTime
-            ? UsageLimit.FormatResetDate(limit.ResetsAt, now)
-            : UsageLimit.FormatResetLabel(limit.ResetsAt, now);
-    }
+    public static string FormatResetLabel(UsageLimit limit, bool useAbsoluteResetTime, DateTimeOffset now) =>
+        UsageLimit.FormatWindowResetLabel(limit, useAbsoluteResetTime, now, k_FiveHourWindowMinutes);
 
     /// <summary>
     /// Parses the OpenCode Go usage JSON payload into Session, Weekly, and Monthly quota windows.
@@ -425,6 +402,7 @@ public sealed class OpenCodeUsageCollector
         int remainingPercent = 100 - usedPercent;
 
         long resetsAt = 0;
+        DateTimeOffset? resetTimestamp = null;
         if (window.TryGetProperty("resetsAt", out JsonElement resetsAtElement) && resetsAtElement.ValueKind != JsonValueKind.Null)
         {
             if (resetsAtElement.ValueKind != JsonValueKind.String ||
@@ -433,14 +411,8 @@ public sealed class OpenCodeUsageCollector
                 throw new OpenCodeDataException("Could not parse OpenCode usage response.");
             }
 
+            resetTimestamp = parsedReset;
             resetsAt = parsedReset.ToUnixTimeSeconds();
-            // Untouched rolling sessions answer resetsAt = now + 5h on every request; drop that placeholder so it does not show a sliding countdown.
-            if (dropPlaceholderReset &&
-                clampedUsed == 0 &&
-                Math.Abs((parsedReset - capturedAt).TotalSeconds - k_FiveHourWindowSeconds) <= k_PlaceholderResetToleranceSeconds)
-            {
-                resetsAt = 0;
-            }
         }
         else if (window.TryGetProperty("resetInSec", out JsonElement resetInSecElement) &&
                  resetInSecElement.ValueKind == JsonValueKind.Number &&
@@ -448,14 +420,15 @@ public sealed class OpenCodeUsageCollector
                  double.IsFinite(resetInSec) &&
                  resetInSec > 0)
         {
-            DateTimeOffset computedReset = capturedAt.AddSeconds(resetInSec);
-            resetsAt = computedReset.ToUnixTimeSeconds();
-            if (dropPlaceholderReset &&
-                clampedUsed == 0 &&
-                Math.Abs(resetInSec - k_FiveHourWindowSeconds) <= k_PlaceholderResetToleranceSeconds)
-            {
-                resetsAt = 0;
-            }
+            resetTimestamp = capturedAt.AddSeconds(resetInSec);
+            resetsAt = resetTimestamp.Value.ToUnixTimeSeconds();
+        }
+
+        // Untouched rolling sessions answer resetsAt = now + 5h on every request; drop that placeholder so it does not show a sliding countdown.
+        if (resetTimestamp is { } candidate && dropPlaceholderReset && clampedUsed == 0 &&
+            Math.Abs((candidate - capturedAt).TotalSeconds - k_FiveHourWindowSeconds) <= k_PlaceholderResetToleranceSeconds)
+        {
+            resetsAt = 0;
         }
 
         UsageLimit limit = new()

@@ -12,15 +12,8 @@ internal sealed class TokenCostPeriodAccumulator
     private readonly DateTime m_CurrentYearStart;
     private readonly PeriodAccumulator[] m_LastThirtyDaysDailyPeriods;
     private readonly PeriodAccumulator[] m_CurrentMonthDailyPeriods;
-    private readonly Dictionary<string, ModelPeriodAccumulator> m_ModelPeriods = new(StringComparer.OrdinalIgnoreCase);
-    private readonly PeriodAccumulator m_LastTwentyFourHoursPeriod;
-    private readonly PeriodAccumulator m_TodayPeriod;
-    private readonly PeriodAccumulator m_LastSevenDaysPeriod;
-    private readonly PeriodAccumulator m_LastThirtyDaysPeriod;
-    private readonly PeriodAccumulator m_CurrentWeekPeriod;
-    private readonly PeriodAccumulator m_CurrentMonthPeriod;
-    private readonly PeriodAccumulator m_CurrentYearPeriod;
-    private readonly PeriodAccumulator m_LifetimePeriod;
+    private readonly Dictionary<string, PeriodSet> m_ModelPeriods = new(StringComparer.OrdinalIgnoreCase);
+    private readonly PeriodSet m_Totals = new();
 
     /// <summary>
     /// Creates rolling and calendar periods relative to one local timestamp.
@@ -35,14 +28,6 @@ internal sealed class TokenCostPeriodAccumulator
         m_CurrentWeekStart = m_Today.AddDays(-(((int)m_Today.DayOfWeek + 6) % 7));
         m_CurrentMonthStart = new DateTime(m_Today.Year, m_Today.Month, 1);
         m_CurrentYearStart = new DateTime(m_Today.Year, 1, 1);
-        m_LastTwentyFourHoursPeriod = new PeriodAccumulator();
-        m_TodayPeriod = new PeriodAccumulator();
-        m_LastSevenDaysPeriod = new PeriodAccumulator();
-        m_LastThirtyDaysPeriod = new PeriodAccumulator();
-        m_CurrentWeekPeriod = new PeriodAccumulator();
-        m_CurrentMonthPeriod = new PeriodAccumulator();
-        m_CurrentYearPeriod = new PeriodAccumulator();
-        m_LifetimePeriod = new PeriodAccumulator();
         m_LastThirtyDaysDailyPeriods = Enumerable.Range(0, 30).Select(_ => new PeriodAccumulator()).ToArray();
         m_CurrentMonthDailyPeriods = Enumerable.Range(0, m_Today.Day).Select(_ => new PeriodAccumulator()).ToArray();
     }
@@ -58,7 +43,8 @@ internal sealed class TokenCostPeriodAccumulator
         long cacheReadTokens = 0,
         long cacheableInputTokens = 0,
         long timedOutputTokens = 0,
-        long timedDurationMilliseconds = 0, bool hasUnpricedUsage = false)
+        long timedDurationMilliseconds = 0,
+        bool hasUnpricedUsage = false)
     {
         DateTime eventDate = timestamp.LocalDateTime.Date;
         if (eventDate > m_Today)
@@ -73,53 +59,27 @@ internal sealed class TokenCostPeriodAccumulator
         }
 
         bool isLastTwentyFourHours = timestamp >= m_LastTwentyFourHoursStart && timestamp <= m_AsOf;
-        if (isLastTwentyFourHours)
-        {
-            m_LastTwentyFourHoursPeriod.Add(tokens, costUsd, cacheReadTokens, cacheableInputTokens, timedOutputTokens, timedDurationMilliseconds, hasUnpricedUsage);
-        }
-
-        if (eventDate == m_Today)
-        {
-            m_TodayPeriod.Add(tokens, costUsd, cacheReadTokens, cacheableInputTokens, timedOutputTokens, timedDurationMilliseconds, hasUnpricedUsage);
-        }
-
-        if (eventDate >= m_LastSevenDaysStart)
-        {
-            m_LastSevenDaysPeriod.Add(tokens, costUsd, cacheReadTokens, cacheableInputTokens, timedOutputTokens, timedDurationMilliseconds, hasUnpricedUsage);
-        }
-
         if (eventDate >= m_LastThirtyDaysStart)
         {
             m_LastThirtyDaysDailyPeriods[(eventDate - m_LastThirtyDaysStart).Days].Add(tokens, costUsd, cacheReadTokens, cacheableInputTokens, timedOutputTokens, timedDurationMilliseconds, hasUnpricedUsage);
-            m_LastThirtyDaysPeriod.Add(tokens, costUsd, cacheReadTokens, cacheableInputTokens, timedOutputTokens, timedDurationMilliseconds, hasUnpricedUsage);
-        }
-
-        if (eventDate >= m_CurrentWeekStart)
-        {
-            m_CurrentWeekPeriod.Add(tokens, costUsd, cacheReadTokens, cacheableInputTokens, timedOutputTokens, timedDurationMilliseconds, hasUnpricedUsage);
         }
 
         if (eventDate >= m_CurrentMonthStart)
         {
             m_CurrentMonthDailyPeriods[(eventDate - m_CurrentMonthStart).Days].Add(tokens, costUsd, cacheReadTokens, cacheableInputTokens, timedOutputTokens, timedDurationMilliseconds, hasUnpricedUsage);
-            m_CurrentMonthPeriod.Add(tokens, costUsd, cacheReadTokens, cacheableInputTokens, timedOutputTokens, timedDurationMilliseconds, hasUnpricedUsage);
         }
 
-        if (eventDate >= m_CurrentYearStart)
-        {
-            m_CurrentYearPeriod.Add(tokens, costUsd, cacheReadTokens, cacheableInputTokens, timedOutputTokens, timedDurationMilliseconds, hasUnpricedUsage);
-        }
-
-        m_LifetimePeriod.Add(tokens, costUsd, cacheReadTokens, cacheableInputTokens, timedOutputTokens, timedDurationMilliseconds, hasUnpricedUsage);
+        m_Totals.Add(isLastTwentyFourHours, eventDate, m_Today, m_LastSevenDaysStart, m_LastThirtyDaysStart, m_CurrentWeekStart, m_CurrentMonthStart, m_CurrentYearStart,
+                     tokens, costUsd, cacheReadTokens, cacheableInputTokens, timedOutputTokens, timedDurationMilliseconds, hasUnpricedUsage);
         if (!string.IsNullOrWhiteSpace(model))
         {
-            if (!m_ModelPeriods.TryGetValue(model, out ModelPeriodAccumulator? modelPeriods))
+            if (!m_ModelPeriods.TryGetValue(model, out PeriodSet? modelPeriods))
             {
-                modelPeriods = new ModelPeriodAccumulator();
+                modelPeriods = new PeriodSet();
                 m_ModelPeriods.Add(model, modelPeriods);
             }
 
-            modelPeriods.Add(isLastTwentyFourHours, eventDate, m_Today, m_LastSevenDaysStart, m_CurrentWeekStart, m_CurrentMonthStart, m_CurrentYearStart,
+            modelPeriods.Add(isLastTwentyFourHours, eventDate, m_Today, m_LastSevenDaysStart, m_LastThirtyDaysStart, m_CurrentWeekStart, m_CurrentMonthStart, m_CurrentYearStart,
                              tokens, costUsd, cacheReadTokens, cacheableInputTokens, timedOutputTokens, timedDurationMilliseconds, hasUnpricedUsage);
         }
     }
@@ -133,69 +93,49 @@ internal sealed class TokenCostPeriodAccumulator
         {
             IsSpeedEstimated = isSpeedEstimated,
             SessionLogs = sessionLogs ?? [],
-            LastTwentyFourHours = m_LastTwentyFourHoursPeriod.ToSummary(),
-            Today = m_TodayPeriod.ToSummary(),
-            LastSevenDays = m_LastSevenDaysPeriod.ToSummary(),
-            LastThirtyDays = m_LastThirtyDaysPeriod.ToSummary(),
-            CurrentWeek = m_CurrentWeekPeriod.ToSummary(),
-            CurrentMonth = m_CurrentMonthPeriod.ToSummary(),
-            CurrentYear = m_CurrentYearPeriod.ToSummary(),
-            Lifetime = m_LifetimePeriod.ToSummary(),
-            LastThirtyDaysDaily = m_LastThirtyDaysDailyPeriods
-                .Select((period, index) => new TokenCostDailySummary
-                {
-                    Date = m_LastThirtyDaysStart.AddDays(index),
-                    Summary = period.ToSummary(),
-                })
-                .ToArray(),
-            CurrentMonthDaily = m_CurrentMonthDailyPeriods
-                .Select((period, index) => new TokenCostDailySummary
-                {
-                    Date = m_CurrentMonthStart.AddDays(index),
-                    Summary = period.ToSummary(),
-                })
-                .ToArray(),
+            LastTwentyFourHours = m_Totals.LastTwentyFourHours.ToSummary(),
+            Today = m_Totals.Today.ToSummary(),
+            LastSevenDays = m_Totals.LastSevenDays.ToSummary(),
+            LastThirtyDays = m_Totals.LastThirtyDays.ToSummary(),
+            CurrentWeek = m_Totals.CurrentWeek.ToSummary(),
+            CurrentMonth = m_Totals.CurrentMonth.ToSummary(),
+            CurrentYear = m_Totals.CurrentYear.ToSummary(),
+            Lifetime = m_Totals.Lifetime.ToSummary(),
+            LastThirtyDaysDaily = ToDailySummaries(m_LastThirtyDaysDailyPeriods, m_LastThirtyDaysStart),
+            CurrentMonthDaily = ToDailySummaries(m_CurrentMonthDailyPeriods, m_CurrentMonthStart),
             Models = m_ModelPeriods
                 .OrderBy(pair => pair.Key, StringComparer.OrdinalIgnoreCase)
-                .Select(pair => pair.Value.ToStatistics(pair.Key))
+                .Select(pair => pair.Value.ToModelStatistics(pair.Key))
                 .ToArray(),
         };
     }
 
-    private sealed class ModelPeriodAccumulator
+    private static TokenCostDailySummary[] ToDailySummaries(PeriodAccumulator[] periods, DateTime startDate)
     {
-        private readonly PeriodAccumulator m_LastTwentyFourHoursPeriod;
-        private readonly PeriodAccumulator m_TodayPeriod;
-        private readonly PeriodAccumulator m_LastSevenDaysPeriod;
-        private readonly PeriodAccumulator m_LastThirtyDaysPeriod;
-        private readonly PeriodAccumulator m_CurrentWeekPeriod;
-        private readonly PeriodAccumulator m_CurrentMonthPeriod;
-        private readonly PeriodAccumulator m_CurrentYearPeriod;
-        private readonly PeriodAccumulator m_LifetimePeriod;
-
-        /// <summary>
-        /// Creates model-specific rolling and calendar accumulators.
-        /// </summary>
-        public ModelPeriodAccumulator()
+        return periods.Select((period, index) => new TokenCostDailySummary
         {
-            m_LastTwentyFourHoursPeriod = new PeriodAccumulator();
-            m_TodayPeriod = new PeriodAccumulator();
-            m_LastSevenDaysPeriod = new PeriodAccumulator();
-            m_LastThirtyDaysPeriod = new PeriodAccumulator();
-            m_CurrentWeekPeriod = new PeriodAccumulator();
-            m_CurrentMonthPeriod = new PeriodAccumulator();
-            m_CurrentYearPeriod = new PeriodAccumulator();
-            m_LifetimePeriod = new PeriodAccumulator();
-        }
+            Date = startDate.AddDays(index),
+            Summary = period.ToSummary(),
+        }).ToArray();
+    }
 
-        /// <summary>
-        /// Adds one model event and its paired response timing to every matching rolling and calendar period.
-        /// </summary>
+    private sealed class PeriodSet
+    {
+        public PeriodAccumulator LastTwentyFourHours { get; } = new();
+        public PeriodAccumulator Today { get; } = new();
+        public PeriodAccumulator LastSevenDays { get; } = new();
+        public PeriodAccumulator LastThirtyDays { get; } = new();
+        public PeriodAccumulator CurrentWeek { get; } = new();
+        public PeriodAccumulator CurrentMonth { get; } = new();
+        public PeriodAccumulator CurrentYear { get; } = new();
+        public PeriodAccumulator Lifetime { get; } = new();
+
         public void Add(
             bool isLastTwentyFourHours,
             DateTime eventDate,
             DateTime today,
             DateTime lastSevenDaysStart,
+            DateTime lastThirtyDaysStart,
             DateTime currentWeekStart,
             DateTime currentMonthStart,
             DateTime currentYearStart,
@@ -204,62 +144,53 @@ internal sealed class TokenCostPeriodAccumulator
             long cacheReadTokens,
             long cacheableInputTokens,
             long timedOutputTokens,
-            long timedDurationMilliseconds, bool hasUnpricedUsage = false)
+            long timedDurationMilliseconds,
+            bool hasUnpricedUsage)
         {
             if (isLastTwentyFourHours)
             {
-                m_LastTwentyFourHoursPeriod.Add(tokens, costUsd, cacheReadTokens, cacheableInputTokens, timedOutputTokens, timedDurationMilliseconds, hasUnpricedUsage);
+                LastTwentyFourHours.Add(tokens, costUsd, cacheReadTokens, cacheableInputTokens, timedOutputTokens, timedDurationMilliseconds, hasUnpricedUsage);
             }
-
             if (eventDate == today)
             {
-                m_TodayPeriod.Add(tokens, costUsd, cacheReadTokens, cacheableInputTokens, timedOutputTokens, timedDurationMilliseconds, hasUnpricedUsage);
+                Today.Add(tokens, costUsd, cacheReadTokens, cacheableInputTokens, timedOutputTokens, timedDurationMilliseconds, hasUnpricedUsage);
             }
-
             if (eventDate >= lastSevenDaysStart)
             {
-                m_LastSevenDaysPeriod.Add(tokens, costUsd, cacheReadTokens, cacheableInputTokens, timedOutputTokens, timedDurationMilliseconds, hasUnpricedUsage);
+                LastSevenDays.Add(tokens, costUsd, cacheReadTokens, cacheableInputTokens, timedOutputTokens, timedDurationMilliseconds, hasUnpricedUsage);
             }
-
-            if (eventDate >= today.AddDays(-29))
+            if (eventDate >= lastThirtyDaysStart)
             {
-                m_LastThirtyDaysPeriod.Add(tokens, costUsd, cacheReadTokens, cacheableInputTokens, timedOutputTokens, timedDurationMilliseconds, hasUnpricedUsage);
+                LastThirtyDays.Add(tokens, costUsd, cacheReadTokens, cacheableInputTokens, timedOutputTokens, timedDurationMilliseconds, hasUnpricedUsage);
             }
-
             if (eventDate >= currentWeekStart)
             {
-                m_CurrentWeekPeriod.Add(tokens, costUsd, cacheReadTokens, cacheableInputTokens, timedOutputTokens, timedDurationMilliseconds, hasUnpricedUsage);
+                CurrentWeek.Add(tokens, costUsd, cacheReadTokens, cacheableInputTokens, timedOutputTokens, timedDurationMilliseconds, hasUnpricedUsage);
             }
-
             if (eventDate >= currentMonthStart)
             {
-                m_CurrentMonthPeriod.Add(tokens, costUsd, cacheReadTokens, cacheableInputTokens, timedOutputTokens, timedDurationMilliseconds, hasUnpricedUsage);
+                CurrentMonth.Add(tokens, costUsd, cacheReadTokens, cacheableInputTokens, timedOutputTokens, timedDurationMilliseconds, hasUnpricedUsage);
             }
-
             if (eventDate >= currentYearStart)
             {
-                m_CurrentYearPeriod.Add(tokens, costUsd, cacheReadTokens, cacheableInputTokens, timedOutputTokens, timedDurationMilliseconds, hasUnpricedUsage);
+                CurrentYear.Add(tokens, costUsd, cacheReadTokens, cacheableInputTokens, timedOutputTokens, timedDurationMilliseconds, hasUnpricedUsage);
             }
-
-            m_LifetimePeriod.Add(tokens, costUsd, cacheReadTokens, cacheableInputTokens, timedOutputTokens, timedDurationMilliseconds, hasUnpricedUsage);
+            Lifetime.Add(tokens, costUsd, cacheReadTokens, cacheableInputTokens, timedOutputTokens, timedDurationMilliseconds, hasUnpricedUsage);
         }
 
-        /// <summary>
-        /// Converts one model's accumulated periods into display statistics.
-        /// </summary>
-        public TokenCostModelStatistics ToStatistics(string model)
+        public TokenCostModelStatistics ToModelStatistics(string model)
         {
             return new TokenCostModelStatistics
             {
                 Model = model,
-                LastTwentyFourHours = m_LastTwentyFourHoursPeriod.ToSummary(),
-                Today = m_TodayPeriod.ToSummary(),
-                LastSevenDays = m_LastSevenDaysPeriod.ToSummary(),
-                LastThirtyDays = m_LastThirtyDaysPeriod.ToSummary(),
-                CurrentWeek = m_CurrentWeekPeriod.ToSummary(),
-                CurrentMonth = m_CurrentMonthPeriod.ToSummary(),
-                CurrentYear = m_CurrentYearPeriod.ToSummary(),
-                Lifetime = m_LifetimePeriod.ToSummary(),
+                LastTwentyFourHours = LastTwentyFourHours.ToSummary(),
+                Today = Today.ToSummary(),
+                LastSevenDays = LastSevenDays.ToSummary(),
+                LastThirtyDays = LastThirtyDays.ToSummary(),
+                CurrentWeek = CurrentWeek.ToSummary(),
+                CurrentMonth = CurrentMonth.ToSummary(),
+                CurrentYear = CurrentYear.ToSummary(),
+                Lifetime = Lifetime.ToSummary(),
             };
         }
     }
@@ -274,10 +205,7 @@ internal sealed class TokenCostPeriodAccumulator
         private long m_TimedDurationMilliseconds;
         private decimal m_TotalCost;
 
-        /// <summary>
-        /// Adds one usage value and its paired response timing to this period.
-        /// </summary>
-        public void Add(long tokens, decimal? costUsd, long cacheReadTokens, long cacheableInputTokens, long timedOutputTokens, long timedDurationMilliseconds, bool hasUnpricedUsage = false)
+        public void Add(long tokens, decimal? costUsd, long cacheReadTokens, long cacheableInputTokens, long timedOutputTokens, long timedDurationMilliseconds, bool hasUnpricedUsage)
         {
             m_HasUnpricedUsage |= hasUnpricedUsage;
             m_TotalTokens = checked(m_TotalTokens + tokens);
@@ -295,9 +223,6 @@ internal sealed class TokenCostPeriodAccumulator
             }
         }
 
-        /// <summary>
-        /// Converts accumulated values into a token-cost summary.
-        /// </summary>
         public TokenCostSummary ToSummary()
         {
             return new TokenCostSummary

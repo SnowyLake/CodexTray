@@ -1,5 +1,4 @@
 using System.ComponentModel;
-using System.Globalization;
 using System.Text.Json;
 using Microsoft.Win32.SafeHandles;
 
@@ -342,9 +341,7 @@ public sealed partial class GeminiUsageCollector
         UsageLimit? fiveHour = snapshot.IsAvailable ? snapshot.GeminiFiveHour : null;
         if (fiveHour == null)
         {
-            return new GeminiPluginUsage(
-                new UsageLimit { Name = "session", UsedPercent = 100, RemainingPercent = 0 },
-                CodexTrayDefaults.UnavailableDisplay);
+            return new GeminiPluginUsage(UsageLimit.Unavailable("session"), CodexTrayDefaults.UnavailableDisplay);
         }
 
         int remainingPercent = Math.Clamp(fiveHour.RemainingPercent, 0, 100);
@@ -362,27 +359,6 @@ public sealed partial class GeminiUsageCollector
     /// <summary>
     /// Formats a reset label for one Gemini quota window according to absolute or countdown display mode.
     /// </summary>
-    public static string FormatResetLabel(UsageLimit limit, bool useAbsoluteResetTime, DateTimeOffset now)
-    {
-        if (limit.ResetsAt <= 0)
-        {
-            return "unknown";
-        }
-
-        if (limit.WindowMinutes > 0 && limit.WindowMinutes <= k_FiveHourWindowMinutes)
-        {
-            if (useAbsoluteResetTime)
-            {
-                return DateTimeOffset.FromUnixTimeSeconds(limit.ResetsAt).ToOffset(now.Offset).ToString("HH:mm", CultureInfo.InvariantCulture);
-            }
-
-            TimeSpan remaining = UsageLimit.GetRemainingTime(limit.ResetsAt, now);
-            long hours = (long)Math.Floor(remaining.TotalHours);
-            return string.Create(CultureInfo.InvariantCulture, $"{hours}h{remaining.Minutes:D2}m");
-        }
-
-        return useAbsoluteResetTime
-            ? UsageLimit.FormatResetDate(limit.ResetsAt, now)
-            : UsageLimit.FormatResetLabel(limit.ResetsAt, now);
-    }
+    public static string FormatResetLabel(UsageLimit limit, bool useAbsoluteResetTime, DateTimeOffset now) =>
+        UsageLimit.FormatWindowResetLabel(limit, useAbsoluteResetTime, now, k_FiveHourWindowMinutes);
 }

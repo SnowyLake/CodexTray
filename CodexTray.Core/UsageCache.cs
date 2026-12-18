@@ -99,27 +99,6 @@ public sealed class UsageCache
             Error = "Codex usage has not been collected yet",
             Source = "cache",
         };
-        UsageLimit grokWeekly = grok?.Weekly ?? new UsageLimit
-        {
-            Name = "weekly",
-            UsedPercent = 100,
-            RemainingPercent = 0,
-        };
-        UsageLimit geminiSession = gemini?.Session ?? new UsageLimit
-        {
-            Name = "session",
-            UsedPercent = 100,
-            RemainingPercent = 0,
-        };
-        UsageLimit openCodeSession = openCode?.Session ?? new UsageLimit
-        {
-            Name = "session",
-            UsedPercent = 100,
-            RemainingPercent = 0,
-        };
-        string grokDisplay = grok?.Display ?? CodexTrayDefaults.UnavailableDisplay;
-        string geminiDisplay = gemini?.Display ?? CodexTrayDefaults.UnavailableDisplay;
-        string openCodeDisplay = openCode?.Display ?? CodexTrayDefaults.UnavailableDisplay;
         return new UsageResponse
         {
             Available = codex.Available,
@@ -131,17 +110,17 @@ public sealed class UsageCache
             {
                 Session = codex.Limits.Session,
                 Weekly = codex.Limits.Weekly,
-                GrokWeekly = grokWeekly,
-                GeminiSession = geminiSession,
-                OpenCodeSession = openCodeSession,
+                GrokWeekly = grok?.Weekly ?? UsageLimit.Unavailable("weekly"),
+                GeminiSession = gemini?.Session ?? UsageLimit.Unavailable("session"),
+                OpenCodeSession = openCode?.Session ?? UsageLimit.Unavailable("session"),
             },
             ResetCredits = codex.ResetCredits,
             Display = new UsageDisplay
             {
                 Weekly = codex.Display.Weekly,
-                GrokWeekly = grokDisplay,
-                GeminiSession = geminiDisplay,
-                OpenCodeSession = openCodeDisplay,
+                GrokWeekly = grok?.Display ?? CodexTrayDefaults.UnavailableDisplay,
+                GeminiSession = gemini?.Display ?? CodexTrayDefaults.UnavailableDisplay,
+                OpenCodeSession = openCode?.Display ?? CodexTrayDefaults.UnavailableDisplay,
             },
         };
     }

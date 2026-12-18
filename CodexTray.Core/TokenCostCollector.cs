@@ -369,33 +369,30 @@ public sealed partial class TokenCostCollector
                     }
                 }
 
-                AddCachedUsage(events, accumulator, cancellationToken);
-                AppendSessionLogs(sessionLogs, events, today, cancellationToken);
+                AddAndLogCachedUsage(events, accumulator, sessionLogs, today, cancellationToken);
             }
             else
             {
                 m_OpenCodeDatabaseCache = null;
                 List<CachedUsageEvent> legacyEvents = ReadOpenCodeLegacyStorageEvents(dataDirectory, pricing, cancellationToken);
-                AddCachedUsage(legacyEvents, accumulator, cancellationToken);
-                AppendSessionLogs(sessionLogs, legacyEvents, today, cancellationToken);
+                AddAndLogCachedUsage(legacyEvents, accumulator, sessionLogs, today, cancellationToken);
             }
         }
 
         return accumulator.ToStatistics(isSpeedEstimated: true, sessionLogs: SortSessionLogsNewestFirst(sessionLogs));
     }
 
-    private static FileFingerprint[] GetOpenCodeDatabaseFingerprints(string databasePath)
-    {
-        if (!TryGetFileFingerprint(databasePath, out long dbLength, out DateTime dbWriteUtc))
-        {
-            return [];
-        }
+    private static FileFingerprint[] GetOpenCodeDatabaseFingerprints(string databasePath) =>
+        TryGetFileFingerprint(databasePath, out long dbLength, out DateTime dbWriteUtc)
+            ? AppendWalFingerprint([new FileFingerprint(databasePath, dbLength, dbWriteUtc)], databasePath)
+            : [];
 
-        FileFingerprint db = new(databasePath, dbLength, dbWriteUtc);
+    private static FileFingerprint[] AppendWalFingerprint(FileFingerprint[] baseFiles, string databasePath)
+    {
         string walPath = databasePath + "-wal";
         return TryGetFileFingerprint(walPath, out long walLength, out DateTime walWriteUtc)
-            ? [db, new FileFingerprint(walPath, walLength, walWriteUtc)]
-            : [db];
+            ? [.. baseFiles, new FileFingerprint(walPath, walLength, walWriteUtc)]
+            : baseFiles;
     }
 
     /// <summary>
@@ -438,29 +435,19 @@ public sealed partial class TokenCostCollector
             bool hasSessionIdColumn = HasTableColumn(connection, "session_message", "session_id");
             bool joinSessionV2 = hasSessionV2Fork && hasSessionIdColumn;
             using SqliteCommand command = connection.CreateCommand();
-            command.CommandText = $"""
-                SELECT
-                    m.id,
-                    {(hasSessionIdColumn ? "m.session_id" : "''")},
-                    m.type,
-                    m.time_created,
-                    COALESCE(json_extract(m.data, '$.model.id'), json_extract(m.data, '$.modelID'), CASE WHEN json_type(m.data, '$.model') = 'text' THEN json_extract(m.data, '$.model') END),
-                    json_extract(m.data, '$.tokens.input'),
-                    json_extract(m.data, '$.tokens.output'),
-                    json_extract(m.data, '$.tokens.reasoning'),
-                    json_extract(m.data, '$.tokens.cache.read'),
-                    json_extract(m.data, '$.tokens.cache.write'),
-                    CASE WHEN json_type(m.data, '$.cost') IN ('integer', 'real') THEN json_extract(m.data, '$.cost') END,
-                    json_extract(m.data, '$.time.created'),
-                    json_extract(m.data, '$.time.streamed'),
-                    json_extract(m.data, '$.time.completed'),
-                    COALESCE(json_extract(m.data, '$.model.providerID'), json_extract(m.data, '$.providerID'))
-                FROM session_message AS m
-                {(joinSessionV2 ? "LEFT JOIN session_v2 AS s ON s.id = m.session_id" : string.Empty)}
-                WHERE m.type IN ('assistant', 'compaction')
-                  AND json_valid(m.data)
-                  {(joinSessionV2 ? "AND (s.fork_session_id IS NULL OR (m.time_created >= s.time_created AND (json_extract(m.data, '$.time.created') IS NULL OR CAST(json_extract(m.data, '$.time.created') AS INTEGER) >= s.time_created)))" : string.Empty)}
-                """;
+                command.CommandText = $"""
+                    SELECT
+                        m.id,
+                        {(hasSessionIdColumn ? "m.session_id" : "''")},
+                        m.type,
+                        m.time_created,
+                        {OpenCodeUsageColumnsSql("m", "COALESCE(json_extract(m.data, '$.model.providerID'), json_extract(m.data, '$.providerID'))")}
+                    FROM session_message AS m
+                    {(joinSessionV2 ? "LEFT JOIN session_v2 AS s ON s.id = m.session_id" : string.Empty)}
+                    WHERE m.type IN ('assistant', 'compaction')
+                      AND json_valid(m.data)
+                      {(joinSessionV2 ? "AND (s.fork_session_id IS NULL OR (m.time_created >= s.time_created AND (json_extract(m.data, '$.time.created') IS NULL OR CAST(json_extract(m.data, '$.time.created') AS INTEGER) >= s.time_created)))" : string.Empty)}
+                    """;
             using SqliteDataReader reader = command.ExecuteReader();
             while (reader.Read())
             {
@@ -509,17 +496,7 @@ public sealed partial class TokenCostCollector
                     e.aggregate_id,
                     e.created,
                     json_extract(e.data, '$.source'),
-                    COALESCE(json_extract(e.data, '$.model.id'), json_extract(e.data, '$.modelID'), CASE WHEN json_type(e.data, '$.model') = 'text' THEN json_extract(e.data, '$.model') END),
-                    json_extract(e.data, '$.tokens.input'),
-                    json_extract(e.data, '$.tokens.output'),
-                    json_extract(e.data, '$.tokens.reasoning'),
-                    json_extract(e.data, '$.tokens.cache.read'),
-                    json_extract(e.data, '$.tokens.cache.write'),
-                    CASE WHEN json_type(e.data, '$.cost') IN ('integer', 'real') THEN json_extract(e.data, '$.cost') END,
-                    json_extract(e.data, '$.time.created'),
-                    json_extract(e.data, '$.time.streamed'),
-                    json_extract(e.data, '$.time.completed'),
-                    COALESCE(json_extract(e.data, '$.model.providerID'), json_extract(e.data, '$.providerID'))
+                    {OpenCodeUsageColumnsSql("e", "COALESCE(json_extract(e.data, '$.model.providerID'), json_extract(e.data, '$.providerID'))")}
                 FROM event AS e
                 {(hasSessionV2Fork ? "LEFT JOIN session_v2 AS s ON s.id = e.aggregate_id" : string.Empty)}
                 WHERE (e.type = 'session.usage.recorded' OR e.type LIKE 'session.usage.recorded.%')
@@ -561,17 +538,7 @@ public sealed partial class TokenCostCollector
                     SELECT
                         m.id,
                         m.time_created,
-                        COALESCE(json_extract(m.data, '$.model.id'), json_extract(m.data, '$.modelID'), CASE WHEN json_type(m.data, '$.model') = 'text' THEN json_extract(m.data, '$.model') END),
-                        json_extract(m.data, '$.tokens.input'),
-                        json_extract(m.data, '$.tokens.output'),
-                        json_extract(m.data, '$.tokens.reasoning'),
-                        json_extract(m.data, '$.tokens.cache.read'),
-                        json_extract(m.data, '$.tokens.cache.write'),
-                        CASE WHEN json_type(m.data, '$.cost') IN ('integer', 'real') THEN json_extract(m.data, '$.cost') END,
-                        json_extract(m.data, '$.time.created'),
-                        json_extract(m.data, '$.time.streamed'),
-                        json_extract(m.data, '$.time.completed'),
-                        COALESCE(json_extract(m.data, '$.model.providerID'), json_extract(m.data, '$.providerID'))
+                        {OpenCodeUsageColumnsSql("m", "COALESCE(json_extract(m.data, '$.model.providerID'), json_extract(m.data, '$.providerID'))")}
                     FROM message AS m
                     {(joinSessionV1 ? "LEFT JOIN session AS s ON s.id = m.session_id" : string.Empty)}
                     WHERE json_valid(m.data)
@@ -608,17 +575,7 @@ public sealed partial class TokenCostCollector
                     SELECT
                         p.message_id,
                         p.time_created,
-                        COALESCE(json_extract(p.data, '$.model.id'), json_extract(p.data, '$.modelID'), CASE WHEN json_type(p.data, '$.model') = 'text' THEN json_extract(p.data, '$.model') END),
-                        json_extract(p.data, '$.tokens.input'),
-                        json_extract(p.data, '$.tokens.output'),
-                        json_extract(p.data, '$.tokens.reasoning'),
-                        json_extract(p.data, '$.tokens.cache.read'),
-                        json_extract(p.data, '$.tokens.cache.write'),
-                        CASE WHEN json_type(p.data, '$.cost') IN ('integer', 'real') THEN json_extract(p.data, '$.cost') END,
-                        json_extract(p.data, '$.time.created'),
-                        json_extract(p.data, '$.time.streamed'),
-                        json_extract(p.data, '$.time.completed'),
-                        COALESCE(json_extract(p.data, '$.model.providerID'), json_extract(p.data, '$.providerID'), json_extract(m.data, '$.model.providerID'), json_extract(m.data, '$.providerID'))
+                        {OpenCodeUsageColumnsSql("p", "COALESCE(json_extract(p.data, '$.model.providerID'), json_extract(p.data, '$.providerID'), json_extract(m.data, '$.model.providerID'), json_extract(m.data, '$.providerID'))")}
                     FROM part AS p
                     JOIN message AS m ON m.id = p.message_id
                     {(joinSessionV1 ? "LEFT JOIN session AS s ON s.id = m.session_id" : string.Empty)}
@@ -662,21 +619,11 @@ public sealed partial class TokenCostCollector
                 }
             }
 
-            foreach ((string id, OpenCodeProjectedRow legacyMessage) in legacyMessagesById)
-            {
-                cancellationToken.ThrowIfCancellationRequested();
-                if (messagesEmittedFromParts.Contains(id))
-                {
-                    continue;
-                }
-
-                if (TryBuildOpenCodeUsageEvent(legacyMessage, fallbackModel: null, pricing, singleRequest: false, out CachedUsageEvent messageEvent, out _))
-                {
-                    events.Add(messageEvent);
-                }
-            }
-
-            foreach (OpenCodeProjectedRow legacyMessage in unkeyedLegacyMessages)
+            IEnumerable<OpenCodeProjectedRow> fallbackMessages = legacyMessagesById
+                .Where(pair => !messagesEmittedFromParts.Contains(pair.Key))
+                .Select(pair => pair.Value)
+                .Concat(unkeyedLegacyMessages);
+            foreach (OpenCodeProjectedRow legacyMessage in fallbackMessages)
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 if (TryBuildOpenCodeUsageEvent(legacyMessage, fallbackModel: null, pricing, singleRequest: false, out CachedUsageEvent messageEvent, out _))
@@ -688,6 +635,20 @@ public sealed partial class TokenCostCollector
 
         return events;
     }
+
+    private static string OpenCodeUsageColumnsSql(string alias, string providerSql) => $"""
+        COALESCE(json_extract({alias}.data, '$.model.id'), json_extract({alias}.data, '$.modelID'), CASE WHEN json_type({alias}.data, '$.model') = 'text' THEN json_extract({alias}.data, '$.model') END),
+        json_extract({alias}.data, '$.tokens.input'),
+        json_extract({alias}.data, '$.tokens.output'),
+        json_extract({alias}.data, '$.tokens.reasoning'),
+        json_extract({alias}.data, '$.tokens.cache.read'),
+        json_extract({alias}.data, '$.tokens.cache.write'),
+        CASE WHEN json_type({alias}.data, '$.cost') IN ('integer', 'real') THEN json_extract({alias}.data, '$.cost') END,
+        json_extract({alias}.data, '$.time.created'),
+        json_extract({alias}.data, '$.time.streamed'),
+        json_extract({alias}.data, '$.time.completed'),
+        {providerSql}
+        """;
 
     private static bool EmitLegacyStepFinishParts(
         OpenCodeProjectedRow parentMessage,
@@ -888,10 +849,11 @@ public sealed partial class TokenCostCollector
             int smallInt => smallInt,
             _ => double.NaN,
         };
-        return double.IsFinite(rawCost) && rawCost >= 0 && rawCost < (double)decimal.MaxValue
-            ? (decimal)rawCost
-            : null;
+        return ToValidCost(rawCost);
     }
+
+    private static decimal? ToValidCost(double rawCost) =>
+        double.IsFinite(rawCost) && rawCost >= 0 && rawCost < (double)decimal.MaxValue ? (decimal)rawCost : null;
 
     /// <summary>
     /// Reads pre-SQLite OpenCode JSON message files when opencode.db is not present.
@@ -969,16 +931,11 @@ public sealed partial class TokenCostCollector
 
             JsonElement tokens = GetObject(root, "tokens");
             JsonElement cache = GetObject(tokens, "cache");
-            decimal? reportedCost = null;
-            if (root.TryGetProperty("cost", out JsonElement costElement) &&
+            decimal? reportedCost = root.TryGetProperty("cost", out JsonElement costElement) &&
                 costElement.ValueKind == JsonValueKind.Number &&
-                costElement.TryGetDouble(out double rawCost) &&
-                double.IsFinite(rawCost) &&
-                rawCost >= 0 &&
-                rawCost < (double)decimal.MaxValue)
-            {
-                reportedCost = (decimal)rawCost;
-            }
+                costElement.TryGetDouble(out double rawCost)
+                    ? ToValidCost(rawCost)
+                    : null;
 
             string provider = GetString(GetObject(root, "model"), "providerID");
             JsonElement time = GetObject(root, "time");
@@ -1199,8 +1156,7 @@ public sealed partial class TokenCostCollector
             && m_GeminiFileUsageCache.TryGetValue(path, out CachedFileUsage? cached)
             && cached.Files.AsSpan().SequenceEqual(fingerprints))
         {
-            AddCachedUsage(cached.Events, accumulator);
-            AppendSessionLogs(sessionLogs, cached.Events, today);
+            AddAndLogCachedUsage(cached.Events, accumulator, sessionLogs, today);
             return;
         }
 
@@ -1219,8 +1175,7 @@ public sealed partial class TokenCostCollector
             m_GeminiFileUsageCache.Remove(path);
         }
 
-        AddCachedUsage(events, accumulator);
-        AppendSessionLogs(sessionLogs, events, today);
+        AddAndLogCachedUsage(events, accumulator, sessionLogs, today);
     }
 
     private static FileFingerprint[] GetGeminiFingerprints(string path, string? database)
@@ -1236,9 +1191,7 @@ public sealed partial class TokenCostCollector
             return [transcript];
         }
 
-        FileFingerprint db = new(database, length, lastWriteUtc);
-        string wal = database + "-wal";
-        return TryGetFileFingerprint(wal, out length, out lastWriteUtc) ? [transcript, db, new FileFingerprint(wal, length, lastWriteUtc)] : [transcript, db];
+        return AppendWalFingerprint([transcript, new FileFingerprint(database, length, lastWriteUtc)], database);
     }
 
     /// <summary>
@@ -1777,30 +1730,9 @@ public sealed partial class TokenCostCollector
         }
     }
 
-    /// <summary>
-    /// Returns whether the path is a Codex rollout log, including a zstd-compressed one.
-    /// </summary>
-    private static bool IsCodexSessionLog(string path)
-    {
-        return path.EndsWith(".jsonl", StringComparison.OrdinalIgnoreCase)
-            || IsCompressedCodexSession(path);
-    }
-
-    /// <summary>
-    /// Returns whether Codex replaced this rollout with a zstd frame of the original JSONL.
-    /// </summary>
-    private static bool IsCompressedCodexSession(string path)
-    {
-        return path.EndsWith(".jsonl.zst", StringComparison.OrdinalIgnoreCase);
-    }
-
-    /// <summary>
-    /// Returns the uncompressed rollout path used to pair a plain file with its zstd sibling.
-    /// </summary>
-    private static string LogicalCodexSessionPath(string path)
-    {
-        return IsCompressedCodexSession(path) ? path[..^".zst".Length] : path;
-    }
+    private static bool IsCodexSessionLog(string path) => path.EndsWith(".jsonl", StringComparison.OrdinalIgnoreCase) || IsCompressedCodexSession(path);
+    private static bool IsCompressedCodexSession(string path) => path.EndsWith(".jsonl.zst", StringComparison.OrdinalIgnoreCase);
+    private static string LogicalCodexSessionPath(string path) => IsCompressedCodexSession(path) ? path[..^".zst".Length] : path;
 
     /// <summary>
     /// Enumerates active and archived Grok Build update logs without following directory links.
@@ -2180,32 +2112,33 @@ public sealed partial class TokenCostCollector
             events.Add(new(timestamp, increment.Total, cost, eventModel, increment.CacheReadTokens, increment.CacheableInputTokens, timedOutput, duration));
         }
 
-        AddCachedUsage(events, accumulator, cancellationToken);
-        AppendSessionLogs(sessionLogs, events, today, cancellationToken);
+        AddAndLogCachedUsage(events, accumulator, sessionLogs, today, cancellationToken);
     }
 
-    /// <summary>
-    /// Adds one session-log row per increment that is not after the collect's local day.
-    /// </summary>
-    private static void AppendSessionLogs(List<SessionLogEntry> sessionLogs, List<CachedUsageEvent> events, DateTime today, CancellationToken cancellationToken = default)
+    private static void AddAndLogCachedUsage(
+        List<CachedUsageEvent> events,
+        TokenCostPeriodAccumulator accumulator,
+        List<SessionLogEntry> sessionLogs,
+        DateTime today,
+        CancellationToken cancellationToken = default)
     {
         foreach (CachedUsageEvent usageEvent in events)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            if (usageEvent.Timestamp.LocalDateTime.Date > today)
+            accumulator.Add(usageEvent.Timestamp, usageEvent.Tokens, usageEvent.CostUsd, usageEvent.Model, usageEvent.CacheReadTokens, usageEvent.CacheableInputTokens,
+                            usageEvent.TimedOutputTokens, usageEvent.TimedDurationMilliseconds);
+            if (usageEvent.Timestamp.LocalDateTime.Date <= today)
             {
-                continue;
+                sessionLogs.Add(new SessionLogEntry
+                {
+                    Timestamp = usageEvent.Timestamp,
+                    Model = usageEvent.Model,
+                    CostUsd = usageEvent.CostUsd,
+                    HasUnpricedUsage = usageEvent.CostUsd == null && usageEvent.Tokens > 0,
+                    TimedOutputTokens = usageEvent.TimedOutputTokens,
+                    TimedDurationMilliseconds = usageEvent.TimedDurationMilliseconds,
+                });
             }
-
-            sessionLogs.Add(new SessionLogEntry
-            {
-                Timestamp = usageEvent.Timestamp,
-                Model = usageEvent.Model,
-                CostUsd = usageEvent.CostUsd,
-                HasUnpricedUsage = usageEvent.CostUsd == null && usageEvent.Tokens > 0,
-                TimedOutputTokens = usageEvent.TimedOutputTokens,
-                TimedDurationMilliseconds = usageEvent.TimedDurationMilliseconds,
-            });
         }
     }
 
@@ -2505,36 +2438,34 @@ public sealed partial class TokenCostCollector
     /// </summary>
     private static bool TryFindPricing(Dictionary<string, ModelPricing> pricing, string model, out ModelPricing result)
     {
-        if (pricing.TryGetValue(model, out result))
-        {
-            return true;
-        }
-
-        string mapped = MapAntigravityModelId(model);
-        if (!string.Equals(mapped, model, StringComparison.OrdinalIgnoreCase) && pricing.TryGetValue(mapped, out result))
+        string candidate = model;
+        if (TryLookup(candidate, out result))
         {
             return true;
         }
 
         string[] suffixes = ["-minimal", "-low", "-medium", "-high", "-xhigh", "-thinking", "-g1-pro", "-g1-ultra", "-preview", "-latest"];
-        string candidate = model;
         while (suffixes.FirstOrDefault(candidate.EndsWith) is string suffix)
         {
             candidate = candidate[..^suffix.Length];
-            if (pricing.TryGetValue(candidate, out result))
-            {
-                return true;
-            }
-
-            string mappedCandidate = MapAntigravityModelId(candidate);
-            if (!string.Equals(mappedCandidate, candidate, StringComparison.OrdinalIgnoreCase)
-                && pricing.TryGetValue(mappedCandidate, out result))
+            if (TryLookup(candidate, out result))
             {
                 return true;
             }
         }
 
         return false;
+
+        bool TryLookup(string name, out ModelPricing value)
+        {
+            if (pricing.TryGetValue(name, out value))
+            {
+                return true;
+            }
+
+            string mapped = MapAntigravityModelId(name);
+            return !string.Equals(mapped, name, StringComparison.OrdinalIgnoreCase) && pricing.TryGetValue(mapped, out value);
+        }
     }
 
     /// <summary>
@@ -2677,19 +2608,6 @@ public sealed partial class TokenCostCollector
         return value.TryGetProperty(name, out JsonElement result) &&
             result.ValueKind == JsonValueKind.Number &&
             result.TryGetDecimal(out number);
-    }
-
-    /// <summary>
-    /// Replays cached usage and paired response timing into a fresh period accumulator.
-    /// </summary>
-    private static void AddCachedUsage(List<CachedUsageEvent> events, TokenCostPeriodAccumulator accumulator, CancellationToken cancellationToken = default)
-    {
-        foreach (CachedUsageEvent usageEvent in events)
-        {
-            cancellationToken.ThrowIfCancellationRequested();
-            accumulator.Add(usageEvent.Timestamp, usageEvent.Tokens, usageEvent.CostUsd, usageEvent.Model, usageEvent.CacheReadTokens, usageEvent.CacheableInputTokens,
-                            usageEvent.TimedOutputTokens, usageEvent.TimedDurationMilliseconds);
-        }
     }
 
     /// <summary>

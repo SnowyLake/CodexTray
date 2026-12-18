@@ -104,6 +104,61 @@
                 <Setter Property="ToolTipService.ShowDuration" Value="{StaticResource ToolTipShowDuration}" />
             </Style>
 
+            <Style x:Key="PageTitleTextStyle" TargetType="{x:Type TextBlock}">
+                <Setter Property="Foreground" Value="{DynamicResource TextFillColorPrimaryBrush}" />
+                <Setter Property="FontSize" Value="26" />
+                <Setter Property="FontWeight" Value="Medium" />
+                <Setter Property="VerticalAlignment" Value="Center" />
+            </Style>
+
+            <Style x:Key="PlanBadgeBorderStyle" TargetType="{x:Type Border}">
+                <Setter Property="MinWidth" Value="32" />
+                <Setter Property="Height" Value="16" />
+                <Setter Property="Margin" Value="6,6,0,0" />
+                <Setter Property="VerticalAlignment" Value="Top" />
+                <Setter Property="Padding" Value="6,0" />
+                <Setter Property="CornerRadius" Value="4" />
+                <Setter Property="Background" Value="Transparent" />
+                <Setter Property="BorderThickness" Value="1" />
+            </Style>
+
+            <Style x:Key="PlanBadgeTextStyle" TargetType="{x:Type TextBlock}">
+                <Setter Property="FontWeight" Value="Normal" />
+                <Setter Property="FontSize" Value="9.5" />
+                <Setter Property="HorizontalAlignment" Value="Center" />
+                <Setter Property="VerticalAlignment" Value="Center" />
+            </Style>
+
+            <Style x:Key="StatusDotStyle" TargetType="{x:Type Ellipse}">
+                <Setter Property="Width" Value="7" />
+                <Setter Property="Height" Value="7" />
+                <Setter Property="Margin" Value="0,0,6,0" />
+                <Setter Property="VerticalAlignment" Value="Center" />
+            </Style>
+
+            <Style x:Key="StatusTextStyle" TargetType="{x:Type TextBlock}">
+                <Setter Property="VerticalAlignment" Value="Center" />
+                <Setter Property="Foreground" Value="{DynamicResource TextFillColorSecondaryBrush}" />
+                <Setter Property="FontSize" Value="12" />
+            </Style>
+
+            <Style x:Key="SessionLogToggleButtonStyle" TargetType="{x:Type ui:Button}" BasedOn="{StaticResource IconButtonStyle}">
+                <Setter Property="VerticalAlignment" Value="Center" />
+                <Setter Property="Content" Value="{x:Static local:SessionLogListViewModel.ListGlyph}" />
+                <Style.Triggers>
+                    <DataTrigger Binding="{Binding Tag, RelativeSource={RelativeSource Self}}" Value="True">
+                        <Setter Property="Foreground" Value="#1ABC89" />
+                    </DataTrigger>
+                </Style.Triggers>
+            </Style>
+
+            <Style x:Key="FooterTabPathStyle" TargetType="{x:Type Path}">
+                <Setter Property="Width" Value="18" />
+                <Setter Property="Height" Value="18" />
+                <Setter Property="Stretch" Value="Uniform" />
+                <Setter Property="Fill" Value="{Binding Foreground, RelativeSource={RelativeSource AncestorType={x:Type ui:Button}}}" />
+            </Style>
+
             <Style x:Key="SessionLogPagerButtonStyle"
                    BasedOn="{StaticResource IconButtonStyle}"
                    TargetType="{x:Type ui:Button}">
@@ -132,7 +187,37 @@
                         </ControlTemplate>
                     </Setter.Value>
                 </Setter>
+                <Style.Triggers>
+                    <DataTrigger Binding="{Binding Tag, RelativeSource={RelativeSource Self}}" Value="True">
+                        <Setter Property="Foreground" Value="{Binding SelectedBrush}" />
+                    </DataTrigger>
+                </Style.Triggers>
             </Style>
+
+            <Style x:Key="ApiFieldLabelStyle" TargetType="{x:Type TextBlock}">
+                <Setter Property="Margin" Value="0,10,0,5" />
+                <Setter Property="Foreground" Value="{DynamicResource TextFillColorSecondaryBrush}" />
+                <Setter Property="FontSize" Value="12" />
+            </Style>
+
+            <DataTemplate x:Key="QuotaResetRowTemplate">
+                <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                    <TextBlock Text="&#xE823;" FontFamily="Segoe MDL2 Assets" Margin="0,0,4,0" VerticalAlignment="Center"
+                               Foreground="{DynamicResource TextFillColorSecondaryBrush}" FontSize="10">
+                        <TextBlock.Style>
+                            <Style TargetType="{x:Type TextBlock}">
+                                <Style.Triggers>
+                                    <DataTrigger Binding="{Binding ResetText}" Value="unknown">
+                                        <Setter Property="Visibility" Value="Collapsed" />
+                                    </DataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </TextBlock.Style>
+                    </TextBlock>
+                    <TextBlock Text="{Binding ResetText}" VerticalAlignment="Center"
+                               Foreground="{DynamicResource TextFillColorSecondaryBrush}" FontSize="12" />
+                </StackPanel>
+            </DataTemplate>
 
             <!-- Settings use WPF UI templates with compact layout overrides. -->
             <Thickness x:Key="SettingsSectionHeaderMargin">0,0,0,10</Thickness>
@@ -374,30 +459,8 @@
                                  Maximum="100"
                                  Value="{Binding RemainingPercent, Mode=OneWay}"
                                  Style="{StaticResource QuotaProgressBarStyle}" />
-                    <StackPanel Orientation="Horizontal"
-                                HorizontalAlignment="Right"
-                                Margin="0,5,0,0">
-                        <TextBlock Text="&#xE823;"
-                                   FontFamily="Segoe MDL2 Assets"
-                                   Margin="0,0,4,0"
-                                   VerticalAlignment="Center"
-                                   Foreground="{DynamicResource TextFillColorSecondaryBrush}"
-                                   FontSize="10">
-                            <TextBlock.Style>
-                                <Style TargetType="{x:Type TextBlock}">
-                                    <Style.Triggers>
-                                        <DataTrigger Binding="{Binding ResetText}" Value="unknown">
-                                            <Setter Property="Visibility" Value="Collapsed" />
-                                        </DataTrigger>
-                                    </Style.Triggers>
-                                </Style>
-                            </TextBlock.Style>
-                        </TextBlock>
-                        <TextBlock Text="{Binding ResetText}"
-                                   VerticalAlignment="Center"
-                                   Foreground="{DynamicResource TextFillColorSecondaryBrush}"
-                                   FontSize="12" />
-                    </StackPanel>
+                    <ContentControl Margin="0,5,0,0" HorizontalAlignment="Right"
+                                    Content="{Binding}" ContentTemplate="{StaticResource QuotaResetRowTemplate}" />
                 </StackPanel>
             </DataTemplate>
 
@@ -421,35 +484,19 @@
                                 Orientation="Horizontal"
                                 Visibility="{Binding HasMultiplePages, Converter={StaticResource BooleanToVisibilityConverter}}">
                         <ui:Button x:Name="FirstPageButton"
-                                Command="{Binding SelectQuotaCommand}"
-                                CommandParameter="{Binding FirstQuota}"
-                                ToolTip="{Binding FirstQuota.Title}"
-                                AutomationProperties.Name="{Binding FirstQuota.Title}">
-                            <ui:Button.Style>
-                                <Style BasedOn="{StaticResource QuotaPageIndicatorButtonStyle}" TargetType="{x:Type ui:Button}">
-                                    <Style.Triggers>
-                                        <DataTrigger Binding="{Binding IsFirstSelected}" Value="True">
-                                            <Setter Property="Foreground" Value="{Binding SelectedBrush}" />
-                                        </DataTrigger>
-                                    </Style.Triggers>
-                                </Style>
-                            </ui:Button.Style>
-                        </ui:Button>
+                                   Command="{Binding SelectQuotaCommand}"
+                                   CommandParameter="{Binding FirstQuota}"
+                                   Tag="{Binding IsFirstSelected}"
+                                   ToolTip="{Binding FirstQuota.Title}"
+                                   AutomationProperties.Name="{Binding FirstQuota.Title}"
+                                   Style="{StaticResource QuotaPageIndicatorButtonStyle}" />
                         <ui:Button x:Name="SecondPageButton"
-                                Command="{Binding SelectQuotaCommand}"
-                                CommandParameter="{Binding SecondQuota}"
-                                ToolTip="{Binding SecondQuota.Title}"
-                                AutomationProperties.Name="{Binding SecondQuota.Title}">
-                            <ui:Button.Style>
-                                <Style BasedOn="{StaticResource QuotaPageIndicatorButtonStyle}" TargetType="{x:Type ui:Button}">
-                                    <Style.Triggers>
-                                        <DataTrigger Binding="{Binding IsSecondSelected}" Value="True">
-                                            <Setter Property="Foreground" Value="{Binding SelectedBrush}" />
-                                        </DataTrigger>
-                                    </Style.Triggers>
-                                </Style>
-                            </ui:Button.Style>
-                        </ui:Button>
+                                   Command="{Binding SelectQuotaCommand}"
+                                   CommandParameter="{Binding SecondQuota}"
+                                   Tag="{Binding IsSecondSelected}"
+                                   ToolTip="{Binding SecondQuota.Title}"
+                                   AutomationProperties.Name="{Binding SecondQuota.Title}"
+                                   Style="{StaticResource QuotaPageIndicatorButtonStyle}" />
                     </StackPanel>
                 </Grid>
             </DataTemplate>
@@ -476,30 +523,8 @@
                                  Maximum="100"
                                  Value="{Binding RemainingPercent, Mode=OneWay}"
                                  Style="{StaticResource QuotaProgressBarStyle}" />
-                    <StackPanel Orientation="Horizontal"
-                                HorizontalAlignment="Right"
-                                Margin="0,4,0,0">
-                        <TextBlock Text="&#xE823;"
-                                   FontFamily="Segoe MDL2 Assets"
-                                   Margin="0,0,4,0"
-                                   VerticalAlignment="Center"
-                                   Foreground="{DynamicResource TextFillColorSecondaryBrush}"
-                                   FontSize="10">
-                            <TextBlock.Style>
-                                <Style TargetType="{x:Type TextBlock}">
-                                    <Style.Triggers>
-                                        <DataTrigger Binding="{Binding ResetText}" Value="unknown">
-                                            <Setter Property="Visibility" Value="Collapsed" />
-                                        </DataTrigger>
-                                    </Style.Triggers>
-                                </Style>
-                            </TextBlock.Style>
-                        </TextBlock>
-                        <TextBlock Text="{Binding ResetText}"
-                                   VerticalAlignment="Center"
-                                   Foreground="{DynamicResource TextFillColorSecondaryBrush}"
-                                   FontSize="12" />
-                    </StackPanel>
+                    <ContentControl Margin="0,4,0,0" HorizontalAlignment="Right"
+                                    Content="{Binding}" ContentTemplate="{StaticResource QuotaResetRowTemplate}" />
                 </StackPanel>
             </DataTemplate>
 
@@ -528,53 +553,29 @@
                                 Orientation="Horizontal"
                                 Visibility="{Binding HasMultiplePages, Converter={StaticResource BooleanToVisibilityConverter}}">
                         <ui:Button x:Name="FirstPageButton"
-                                Command="{Binding SelectQuotaCommand}"
-                                CommandParameter="{Binding FirstQuota}"
-                                ToolTip="{Binding FirstQuota.Title}"
-                                AutomationProperties.Name="{Binding FirstQuota.Title}"
-                                Visibility="{Binding FirstQuota.IsVisible, Converter={StaticResource BooleanToVisibilityConverter}}">
-                            <ui:Button.Style>
-                                <Style BasedOn="{StaticResource QuotaPageIndicatorButtonStyle}" TargetType="{x:Type ui:Button}">
-                                    <Style.Triggers>
-                                        <DataTrigger Binding="{Binding IsFirstSelected}" Value="True">
-                                            <Setter Property="Foreground" Value="{Binding SelectedBrush}" />
-                                        </DataTrigger>
-                                    </Style.Triggers>
-                                </Style>
-                            </ui:Button.Style>
-                        </ui:Button>
+                                   Command="{Binding SelectQuotaCommand}"
+                                   CommandParameter="{Binding FirstQuota}"
+                                   Tag="{Binding IsFirstSelected}"
+                                   ToolTip="{Binding FirstQuota.Title}"
+                                   AutomationProperties.Name="{Binding FirstQuota.Title}"
+                                   Visibility="{Binding FirstQuota.IsVisible, Converter={StaticResource BooleanToVisibilityConverter}}"
+                                   Style="{StaticResource QuotaPageIndicatorButtonStyle}" />
                         <ui:Button x:Name="SecondPageButton"
-                                Command="{Binding SelectQuotaCommand}"
-                                CommandParameter="{Binding SecondQuota}"
-                                ToolTip="{Binding SecondQuota.Title}"
-                                AutomationProperties.Name="{Binding SecondQuota.Title}"
-                                Visibility="{Binding SecondQuota.IsVisible, Converter={StaticResource BooleanToVisibilityConverter}}">
-                            <ui:Button.Style>
-                                <Style BasedOn="{StaticResource QuotaPageIndicatorButtonStyle}" TargetType="{x:Type ui:Button}">
-                                    <Style.Triggers>
-                                        <DataTrigger Binding="{Binding IsSecondSelected}" Value="True">
-                                            <Setter Property="Foreground" Value="{Binding SelectedBrush}" />
-                                        </DataTrigger>
-                                    </Style.Triggers>
-                                </Style>
-                            </ui:Button.Style>
-                        </ui:Button>
+                                   Command="{Binding SelectQuotaCommand}"
+                                   CommandParameter="{Binding SecondQuota}"
+                                   Tag="{Binding IsSecondSelected}"
+                                   ToolTip="{Binding SecondQuota.Title}"
+                                   AutomationProperties.Name="{Binding SecondQuota.Title}"
+                                   Visibility="{Binding SecondQuota.IsVisible, Converter={StaticResource BooleanToVisibilityConverter}}"
+                                   Style="{StaticResource QuotaPageIndicatorButtonStyle}" />
                         <ui:Button x:Name="ThirdPageButton"
-                                Command="{Binding SelectQuotaCommand}"
-                                CommandParameter="{Binding ThirdQuota}"
-                                ToolTip="{Binding ThirdQuota.Title}"
-                                AutomationProperties.Name="{Binding ThirdQuota.Title}"
-                                Visibility="{Binding HasThirdPage, Converter={StaticResource BooleanToVisibilityConverter}}">
-                            <ui:Button.Style>
-                                <Style BasedOn="{StaticResource QuotaPageIndicatorButtonStyle}" TargetType="{x:Type ui:Button}">
-                                    <Style.Triggers>
-                                        <DataTrigger Binding="{Binding IsThirdSelected}" Value="True">
-                                            <Setter Property="Foreground" Value="{Binding SelectedBrush}" />
-                                        </DataTrigger>
-                                    </Style.Triggers>
-                                </Style>
-                            </ui:Button.Style>
-                        </ui:Button>
+                                   Command="{Binding SelectQuotaCommand}"
+                                   CommandParameter="{Binding ThirdQuota}"
+                                   Tag="{Binding IsThirdSelected}"
+                                   ToolTip="{Binding ThirdQuota.Title}"
+                                   AutomationProperties.Name="{Binding ThirdQuota.Title}"
+                                   Visibility="{Binding HasThirdPage, Converter={StaticResource BooleanToVisibilityConverter}}"
+                                   Style="{StaticResource QuotaPageIndicatorButtonStyle}" />
                     </StackPanel>
                 </Grid>
             </DataTemplate>
@@ -1053,44 +1054,17 @@
                                 <ColumnDefinition Width="Auto" />
                             </Grid.ColumnDefinitions>
                             <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                <TextBlock Text="Codex"
-                                           Foreground="{DynamicResource TextFillColorPrimaryBrush}"
-                                           FontSize="26"
-                                           FontWeight="Medium"
-                                           VerticalAlignment="Center" />
-                                <Border MinWidth="32"
-                                        Height="16"
-                                        Margin="6,6,0,0"
-                                        VerticalAlignment="Top"
-                                        Padding="6,0"
-                                        CornerRadius="4"
-                                        Background="Transparent"
-                                        BorderBrush="{Binding CodexPlanBadgeBrush}"
-                                        BorderThickness="1">
-                                    <TextBlock Text="{Binding CodexPlanDisplay}"
-                                               Foreground="{Binding CodexPlanBadgeBrush}"
-                                               FontWeight="Normal"
-                                               FontSize="9.5"
-                                               HorizontalAlignment="Center"
-                                               VerticalAlignment="Center" />
+                                <TextBlock Text="Codex" Style="{StaticResource PageTitleTextStyle}" />
+                                <Border BorderBrush="{Binding CodexPlanBadgeBrush}" Style="{StaticResource PlanBadgeBorderStyle}">
+                                    <TextBlock Text="{Binding CodexPlanDisplay}" Foreground="{Binding CodexPlanBadgeBrush}" Style="{StaticResource PlanBadgeTextStyle}" />
                                 </Border>
                             </StackPanel>
                             <StackPanel Grid.Column="1" Orientation="Horizontal">
-                                <ui:Button VerticalAlignment="Center"
-                                        Command="{Binding CodexSessionLogs.ToggleCommand}"
-                                        Content="{x:Static local:SessionLogListViewModel.ListGlyph}"
-                                        ToolTip="{Binding CodexSessionLogs.ToggleTooltip}"
-                                        AutomationProperties.Name="{Binding CodexSessionLogs.ToggleTooltip}">
-                                    <ui:Button.Style>
-                                        <Style TargetType="{x:Type ui:Button}" BasedOn="{StaticResource IconButtonStyle}">
-                                            <Style.Triggers>
-                                                <DataTrigger Binding="{Binding CodexSessionLogs.IsOpen}" Value="True">
-                                                    <Setter Property="Foreground" Value="#1ABC89" />
-                                                </DataTrigger>
-                                            </Style.Triggers>
-                                        </Style>
-                                    </ui:Button.Style>
-                                </ui:Button>
+                                <ui:Button Command="{Binding CodexSessionLogs.ToggleCommand}"
+                                           Tag="{Binding CodexSessionLogs.IsOpen}"
+                                           ToolTip="{Binding CodexSessionLogs.ToggleTooltip}"
+                                           AutomationProperties.Name="{Binding CodexSessionLogs.ToggleTooltip}"
+                                           Style="{StaticResource SessionLogToggleButtonStyle}" />
                                 <ui:Button VerticalAlignment="Center" Command="{Binding RetrySourceCommand}"
                                         CommandParameter="{x:Static core:PageItem.Codex}"
                                         ToolTip="Refresh this source" Style="{StaticResource IconButtonStyle}">
@@ -1098,19 +1072,9 @@
                                 </ui:Button>
                             </StackPanel>
                         </Grid>
-                        <StackPanel Orientation="Horizontal"
-                                    Margin="2,6,0,0"
-                                    VerticalAlignment="Center">
-                            <Ellipse Width="7"
-                                     Height="7"
-                                     Margin="0,0,6,0"
-                                     VerticalAlignment="Center"
-                                     Fill="{Binding CodexStatusDotBrush}" />
-                            <TextBlock x:Name="CodexUpdatedAtText"
-                                       Text="{Binding CodexUpdatedAtDisplay}"
-                                       VerticalAlignment="Center"
-                                       Foreground="{DynamicResource TextFillColorSecondaryBrush}"
-                                       FontSize="12" />
+                        <StackPanel Orientation="Horizontal" Margin="2,6,0,0" VerticalAlignment="Center">
+                            <Ellipse Fill="{Binding CodexStatusDotBrush}" Style="{StaticResource StatusDotStyle}" />
+                            <TextBlock x:Name="CodexUpdatedAtText" Text="{Binding CodexUpdatedAtDisplay}" Style="{StaticResource StatusTextStyle}" />
                         </StackPanel>
                     </StackPanel>
 
@@ -1233,44 +1197,17 @@
                                 <ColumnDefinition Width="Auto" />
                             </Grid.ColumnDefinitions>
                             <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                <TextBlock Text="Grok"
-                                           Foreground="{DynamicResource TextFillColorPrimaryBrush}"
-                                           FontSize="26"
-                                           FontWeight="Medium"
-                                           VerticalAlignment="Center" />
-                                <Border MinWidth="32"
-                                        Height="16"
-                                        Margin="6,6,0,0"
-                                        VerticalAlignment="Top"
-                                        Padding="6,0"
-                                        CornerRadius="4"
-                                        Background="Transparent"
-                                        BorderBrush="{Binding GrokPlanBadgeBrush}"
-                                        BorderThickness="1">
-                                    <TextBlock Text="{Binding GrokPlanDisplay}"
-                                               Foreground="{Binding GrokPlanBadgeBrush}"
-                                               FontWeight="Normal"
-                                               FontSize="9.5"
-                                               HorizontalAlignment="Center"
-                                               VerticalAlignment="Center" />
+                                <TextBlock Text="Grok" Style="{StaticResource PageTitleTextStyle}" />
+                                <Border BorderBrush="{Binding GrokPlanBadgeBrush}" Style="{StaticResource PlanBadgeBorderStyle}">
+                                    <TextBlock Text="{Binding GrokPlanDisplay}" Foreground="{Binding GrokPlanBadgeBrush}" Style="{StaticResource PlanBadgeTextStyle}" />
                                 </Border>
                             </StackPanel>
                             <StackPanel Grid.Column="1" Orientation="Horizontal">
-                                <ui:Button VerticalAlignment="Center"
-                                        Command="{Binding GrokSessionLogs.ToggleCommand}"
-                                        Content="{x:Static local:SessionLogListViewModel.ListGlyph}"
-                                        ToolTip="{Binding GrokSessionLogs.ToggleTooltip}"
-                                        AutomationProperties.Name="{Binding GrokSessionLogs.ToggleTooltip}">
-                                    <ui:Button.Style>
-                                        <Style TargetType="{x:Type ui:Button}" BasedOn="{StaticResource IconButtonStyle}">
-                                            <Style.Triggers>
-                                                <DataTrigger Binding="{Binding GrokSessionLogs.IsOpen}" Value="True">
-                                                    <Setter Property="Foreground" Value="#1ABC89" />
-                                                </DataTrigger>
-                                            </Style.Triggers>
-                                        </Style>
-                                    </ui:Button.Style>
-                                </ui:Button>
+                                <ui:Button Command="{Binding GrokSessionLogs.ToggleCommand}"
+                                           Tag="{Binding GrokSessionLogs.IsOpen}"
+                                           ToolTip="{Binding GrokSessionLogs.ToggleTooltip}"
+                                           AutomationProperties.Name="{Binding GrokSessionLogs.ToggleTooltip}"
+                                           Style="{StaticResource SessionLogToggleButtonStyle}" />
                                 <ui:Button VerticalAlignment="Center" Command="{Binding RetrySourceCommand}"
                                         CommandParameter="{x:Static core:PageItem.Grok}"
                                         ToolTip="Refresh this source" Style="{StaticResource IconButtonStyle}">
@@ -1278,19 +1215,9 @@
                                 </ui:Button>
                             </StackPanel>
                         </Grid>
-                        <StackPanel x:Name="GrokUpdatedStatus"
-                                    Orientation="Horizontal"
-                                    Margin="2,6,0,0"
-                                    VerticalAlignment="Center">
-                            <Ellipse Width="7"
-                                     Height="7"
-                                     Margin="0,0,6,0"
-                                     VerticalAlignment="Center"
-                                     Fill="{Binding GrokStatusDotBrush}" />
-                            <TextBlock Text="{Binding GrokUpdatedAtDisplay}"
-                                       VerticalAlignment="Center"
-                                       Foreground="{DynamicResource TextFillColorSecondaryBrush}"
-                                       FontSize="12" />
+                        <StackPanel x:Name="GrokUpdatedStatus" Orientation="Horizontal" Margin="2,6,0,0" VerticalAlignment="Center">
+                            <Ellipse Fill="{Binding GrokStatusDotBrush}" Style="{StaticResource StatusDotStyle}" />
+                            <TextBlock Text="{Binding GrokUpdatedAtDisplay}" Style="{StaticResource StatusTextStyle}" />
                         </StackPanel>
                     </StackPanel>
 
@@ -1438,53 +1365,30 @@
                                     <ColumnDefinition Width="Auto" />
                                     <ColumnDefinition Width="*" />
                                 </Grid.ColumnDefinitions>
-                                <TextBlock Text="Gemini"
-                                           Foreground="{DynamicResource TextFillColorPrimaryBrush}"
-                                           FontSize="26"
-                                           FontWeight="Medium"
-                                           VerticalAlignment="Center" />
+                                <TextBlock Text="Gemini" Style="{StaticResource PageTitleTextStyle}" />
                                 <Border x:Name="GeminiPlanBadge"
                                         Grid.Column="1"
                                         HorizontalAlignment="Left"
-                                        MinWidth="32"
-                                        Height="16"
                                         Margin="6,6,8,0"
-                                        VerticalAlignment="Top"
-                                        Padding="6,0"
-                                        CornerRadius="4"
-                                        Background="Transparent"
                                         BorderBrush="{Binding GeminiPlanBadgeBrush}"
-                                        BorderThickness="1"
+                                        Style="{StaticResource PlanBadgeBorderStyle}"
                                         ToolTip="{Binding GeminiPlanTooltip}"
                                         ToolTipService.InitialShowDelay="{StaticResource ToolTipInitialShowDelay}"
                                         ToolTipService.ShowDuration="{StaticResource ToolTipShowDuration}">
                                     <TextBlock Text="{Binding GeminiPlanDisplay}"
                                                Foreground="{Binding GeminiPlanBadgeBrush}"
-                                               FontWeight="Normal"
-                                               FontSize="9.5"
                                                TextTrimming="CharacterEllipsis"
-                                               HorizontalAlignment="Center"
-                                               VerticalAlignment="Center"
+                                               Style="{StaticResource PlanBadgeTextStyle}"
                                                AutomationProperties.Name="{Binding GeminiPlanDisplay}"
                                                AutomationProperties.HelpText="{Binding GeminiPlanTooltip, TargetNullValue=''}" />
                                 </Border>
                             </Grid>
                             <StackPanel Grid.Column="1" Orientation="Horizontal">
-                                <ui:Button VerticalAlignment="Center"
-                                        Command="{Binding GeminiSessionLogs.ToggleCommand}"
-                                        Content="{x:Static local:SessionLogListViewModel.ListGlyph}"
-                                        ToolTip="{Binding GeminiSessionLogs.ToggleTooltip}"
-                                        AutomationProperties.Name="{Binding GeminiSessionLogs.ToggleTooltip}">
-                                    <ui:Button.Style>
-                                        <Style TargetType="{x:Type ui:Button}" BasedOn="{StaticResource IconButtonStyle}">
-                                            <Style.Triggers>
-                                                <DataTrigger Binding="{Binding GeminiSessionLogs.IsOpen}" Value="True">
-                                                    <Setter Property="Foreground" Value="#1ABC89" />
-                                                </DataTrigger>
-                                            </Style.Triggers>
-                                        </Style>
-                                    </ui:Button.Style>
-                                </ui:Button>
+                                <ui:Button Command="{Binding GeminiSessionLogs.ToggleCommand}"
+                                           Tag="{Binding GeminiSessionLogs.IsOpen}"
+                                           ToolTip="{Binding GeminiSessionLogs.ToggleTooltip}"
+                                           AutomationProperties.Name="{Binding GeminiSessionLogs.ToggleTooltip}"
+                                           Style="{StaticResource SessionLogToggleButtonStyle}" />
                                 <ui:Button VerticalAlignment="Center" Command="{Binding RetrySourceCommand}"
                                         CommandParameter="{x:Static core:PageItem.Gemini}"
                                         ToolTip="Refresh this source" Style="{StaticResource IconButtonStyle}">
@@ -1492,22 +1396,12 @@
                                 </ui:Button>
                             </StackPanel>
                         </Grid>
-                        <StackPanel x:Name="GeminiUpdatedStatus"
-                                    Orientation="Horizontal"
-                                    Margin="2,6,0,0"
-                                    VerticalAlignment="Center"
-                                    ToolTip="{Binding GeminiStatusTooltip}">
-                            <Ellipse Width="7"
-                                     Height="7"
-                                     Margin="0,0,6,0"
-                                     VerticalAlignment="Center"
-                                     Fill="{Binding GeminiStatusDotBrush}" />
+                        <StackPanel x:Name="GeminiUpdatedStatus" Orientation="Horizontal" Margin="2,6,0,0" VerticalAlignment="Center" ToolTip="{Binding GeminiStatusTooltip}">
+                            <Ellipse Fill="{Binding GeminiStatusDotBrush}" Style="{StaticResource StatusDotStyle}" />
                             <TextBlock x:Name="GeminiUpdatedAtTextBlock"
                                        Text="{Binding GeminiUpdatedAtDisplay}"
                                        AutomationProperties.HelpText="{Binding GeminiStatusTooltip, TargetNullValue=''}"
-                                       VerticalAlignment="Center"
-                                       Foreground="{DynamicResource TextFillColorSecondaryBrush}"
-                                       FontSize="12" />
+                                       Style="{StaticResource StatusTextStyle}" />
                         </StackPanel>
                     </StackPanel>
 
@@ -1591,44 +1485,17 @@
                                 <ColumnDefinition Width="Auto" />
                             </Grid.ColumnDefinitions>
                             <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                <TextBlock Text="OpenCode"
-                                           Foreground="{DynamicResource TextFillColorPrimaryBrush}"
-                                           FontSize="26"
-                                           FontWeight="Medium"
-                                           VerticalAlignment="Center" />
-                                <Border MinWidth="32"
-                                        Height="16"
-                                        Margin="6,6,0,0"
-                                        VerticalAlignment="Top"
-                                        Padding="6,0"
-                                        CornerRadius="4"
-                                        Background="Transparent"
-                                        BorderBrush="{Binding OpenCodePlanBadgeBrush}"
-                                        BorderThickness="1">
-                                    <TextBlock Text="{Binding OpenCodePlanDisplay}"
-                                               Foreground="{Binding OpenCodePlanBadgeBrush}"
-                                               FontWeight="Normal"
-                                               FontSize="9.5"
-                                               HorizontalAlignment="Center"
-                                               VerticalAlignment="Center" />
+                                <TextBlock Text="OpenCode" Style="{StaticResource PageTitleTextStyle}" />
+                                <Border BorderBrush="{Binding OpenCodePlanBadgeBrush}" Style="{StaticResource PlanBadgeBorderStyle}">
+                                    <TextBlock Text="{Binding OpenCodePlanDisplay}" Foreground="{Binding OpenCodePlanBadgeBrush}" Style="{StaticResource PlanBadgeTextStyle}" />
                                 </Border>
                             </StackPanel>
                             <StackPanel Grid.Column="1" Orientation="Horizontal">
-                                <ui:Button VerticalAlignment="Center"
-                                        Command="{Binding OpenCodeSessionLogs.ToggleCommand}"
-                                        Content="{x:Static local:SessionLogListViewModel.ListGlyph}"
-                                        ToolTip="{Binding OpenCodeSessionLogs.ToggleTooltip}"
-                                        AutomationProperties.Name="{Binding OpenCodeSessionLogs.ToggleTooltip}">
-                                    <ui:Button.Style>
-                                        <Style TargetType="{x:Type ui:Button}" BasedOn="{StaticResource IconButtonStyle}">
-                                            <Style.Triggers>
-                                                <DataTrigger Binding="{Binding OpenCodeSessionLogs.IsOpen}" Value="True">
-                                                    <Setter Property="Foreground" Value="#1ABC89" />
-                                                </DataTrigger>
-                                            </Style.Triggers>
-                                        </Style>
-                                    </ui:Button.Style>
-                                </ui:Button>
+                                <ui:Button Command="{Binding OpenCodeSessionLogs.ToggleCommand}"
+                                           Tag="{Binding OpenCodeSessionLogs.IsOpen}"
+                                           ToolTip="{Binding OpenCodeSessionLogs.ToggleTooltip}"
+                                           AutomationProperties.Name="{Binding OpenCodeSessionLogs.ToggleTooltip}"
+                                           Style="{StaticResource SessionLogToggleButtonStyle}" />
                                 <ui:Button VerticalAlignment="Center" Command="{Binding RetrySourceCommand}"
                                         CommandParameter="{x:Static core:PageItem.OpenCode}"
                                         ToolTip="Refresh this source" Style="{StaticResource IconButtonStyle}">
@@ -1636,22 +1503,12 @@
                                 </ui:Button>
                             </StackPanel>
                         </Grid>
-                        <StackPanel x:Name="OpenCodeUpdatedStatus"
-                                    Orientation="Horizontal"
-                                    Margin="2,6,0,0"
-                                    VerticalAlignment="Center"
-                                    ToolTip="{Binding OpenCodeStatusTooltip}">
-                            <Ellipse Width="7"
-                                     Height="7"
-                                     Margin="0,0,6,0"
-                                     VerticalAlignment="Center"
-                                     Fill="{Binding OpenCodeStatusDotBrush}" />
+                        <StackPanel x:Name="OpenCodeUpdatedStatus" Orientation="Horizontal" Margin="2,6,0,0" VerticalAlignment="Center" ToolTip="{Binding OpenCodeStatusTooltip}">
+                            <Ellipse Fill="{Binding OpenCodeStatusDotBrush}" Style="{StaticResource StatusDotStyle}" />
                             <TextBlock x:Name="OpenCodeUpdatedAtTextBlock"
                                        Text="{Binding OpenCodeUpdatedAtDisplay}"
                                        AutomationProperties.HelpText="{Binding OpenCodeStatusTooltip, TargetNullValue=''}"
-                                       VerticalAlignment="Center"
-                                       Foreground="{DynamicResource TextFillColorSecondaryBrush}"
-                                       FontSize="12" />
+                                       Style="{StaticResource StatusTextStyle}" />
                         </StackPanel>
                     </StackPanel>
 
@@ -1730,11 +1587,7 @@
                                 <ColumnDefinition Width="*" />
                                 <ColumnDefinition Width="Auto" />
                             </Grid.ColumnDefinitions>
-                            <TextBlock Text="APIs"
-                                       Foreground="{DynamicResource TextFillColorPrimaryBrush}"
-                                       FontSize="26"
-                                       FontWeight="Medium"
-                                       VerticalAlignment="Center" />
+                            <TextBlock Text="APIs" Style="{StaticResource PageTitleTextStyle}" />
                             <StackPanel Grid.Column="1"
                                         Orientation="Horizontal">
                                 <ui:Button VerticalAlignment="Center"
@@ -1913,26 +1766,17 @@
                                                         </StackPanel>
                                                     </Grid>
 
-                                                    <TextBlock Margin="0,12,0,5"
-                                                               Text="Provider"
-                                                               Foreground="{DynamicResource TextFillColorSecondaryBrush}"
-                                                               FontSize="12" />
+                                                    <TextBlock Margin="0,12,0,5" Text="Provider" Style="{StaticResource ApiFieldLabelStyle}" />
                                                     <ComboBox ItemsSource="{Binding ProviderOptions}"
                                                               SelectedItem="{Binding Provider}"
                                                               Style="{StaticResource SettingsComboBoxStyle}" />
 
-                                                    <TextBlock Margin="0,10,0,5"
-                                                               Text="Display name"
-                                                               Foreground="{DynamicResource TextFillColorSecondaryBrush}"
-                                                               FontSize="12" />
+                                                    <TextBlock Text="Display name" Style="{StaticResource ApiFieldLabelStyle}" />
                                                     <ui:TextBox Text="{Binding Name}"
                                                              Style="{StaticResource SettingsTextBoxStyle}" />
 
                                                     <StackPanel>
-                                                        <TextBlock Margin="0,12,0,5"
-                                                                   Text="Base URL"
-                                                                   Foreground="{DynamicResource TextFillColorSecondaryBrush}"
-                                                                   FontSize="12" />
+                                                        <TextBlock Margin="0,12,0,5" Text="Base URL" Style="{StaticResource ApiFieldLabelStyle}" />
                                                         <ui:TextBox Text="{Binding BaseUrl, UpdateSourceTrigger=LostFocus}"
                                                                  Style="{StaticResource SettingsTextBoxStyle}" />
                                                         <TextBlock Text="{x:Static core:ApiMonitorSettings.BaseUrlRequirement}"
@@ -1941,10 +1785,7 @@
                                                                    FontSize="11"
                                                                    Visibility="{Binding HasInvalidBaseUrl, Converter={StaticResource BooleanToVisibilityConverter}}" />
 
-                                                        <TextBlock Margin="0,10,0,5"
-                                                                   Text="{Binding CredentialLabel}"
-                                                                   Foreground="{DynamicResource TextFillColorSecondaryBrush}"
-                                                                   FontSize="12" />
+                                                        <TextBlock Text="{Binding CredentialLabel}" Style="{StaticResource ApiFieldLabelStyle}" />
                                                         <local:CredentialInput Text="{Binding ApiKey, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
                                                         <TextBlock Margin="0,6,0,0"
                                                                    Text="Use an organization Admin key to read monthly spend."
@@ -1954,10 +1795,7 @@
                                                                    Visibility="{Binding IsOpenAi, Converter={StaticResource BooleanToVisibilityConverter}}" />
 
                                                         <StackPanel Visibility="{Binding IsNewApi, Converter={StaticResource BooleanToVisibilityConverter}}">
-                                                            <TextBlock Margin="0,10,0,5"
-                                                                       Text="User ID"
-                                                                       Foreground="{DynamicResource TextFillColorSecondaryBrush}"
-                                                                       FontSize="12" />
+                                                            <TextBlock Text="User ID" Style="{StaticResource ApiFieldLabelStyle}" />
                                                             <local:CredentialInput Text="{Binding UserId, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
                                                         </StackPanel>
                                                     </StackPanel>
@@ -1987,11 +1825,7 @@
                                 <ColumnDefinition Width="*" />
                                 <ColumnDefinition Width="Auto" />
                             </Grid.ColumnDefinitions>
-                            <TextBlock Text="Settings"
-                                       Foreground="{DynamicResource TextFillColorPrimaryBrush}"
-                                       FontSize="26"
-                                       FontWeight="Medium"
-                                       VerticalAlignment="Center" />
+                            <TextBlock Text="Settings" Style="{StaticResource PageTitleTextStyle}" />
                             <ui:Button Grid.Column="1"
                                     VerticalAlignment="Center"
                                     Command="{Binding SaveSettingsCommand}"
@@ -2359,11 +2193,7 @@
                             <ColumnDefinition Width="*" />
                             <ColumnDefinition Width="Auto" />
                         </Grid.ColumnDefinitions>
-                        <TextBlock Text="About"
-                                   Foreground="{DynamicResource TextFillColorPrimaryBrush}"
-                                   FontSize="26"
-                                   FontWeight="Medium"
-                                   VerticalAlignment="Center" />
+                        <TextBlock Text="About" Style="{StaticResource PageTitleTextStyle}" />
                         <ui:Button Grid.Column="1"
                                 Command="{Binding ShowSettingsCommand}"
                                 Content="&#xE72B;"
@@ -2479,11 +2309,7 @@
                             Visibility="{Binding ShowCodexPage, Converter={StaticResource BooleanToVisibilityConverter}}"
                             Selector.IsSelected="{Binding IsCodexVisible, Mode=OneWay}"
                             Style="{StaticResource TabButtonStyle}">
-                        <Path Width="18"
-                              Height="18"
-                              Data="{StaticResource OpenAiLogoGeometry}"
-                              Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType={x:Type ui:Button}}}"
-                              Stretch="Uniform" />
+                        <Path Data="{StaticResource OpenAiLogoGeometry}" Style="{StaticResource FooterTabPathStyle}" />
                     </ui:Button>
                     <ui:Button x:Name="GrokTabButton"
                             Command="{Binding ShowGrokCommand}"
@@ -2491,11 +2317,7 @@
                             Visibility="{Binding ShowGrokPage, Converter={StaticResource BooleanToVisibilityConverter}}"
                             Selector.IsSelected="{Binding IsGrokVisible, Mode=OneWay}"
                             Style="{StaticResource TabButtonStyle}">
-                        <Path Width="18"
-                              Height="18"
-                              Data="{StaticResource GrokLogoGeometry}"
-                              Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType={x:Type ui:Button}}}"
-                              Stretch="Uniform" />
+                        <Path Data="{StaticResource GrokLogoGeometry}" Style="{StaticResource FooterTabPathStyle}" />
                     </ui:Button>
                     <ui:Button x:Name="GeminiTabButton"
                             Command="{Binding ShowGeminiCommand}"
@@ -2503,11 +2325,7 @@
                             Visibility="{Binding ShowGeminiPage, Converter={StaticResource BooleanToVisibilityConverter}}"
                             Selector.IsSelected="{Binding IsGeminiVisible, Mode=OneWay}"
                             Style="{StaticResource TabButtonStyle}">
-                        <Path Width="18"
-                              Height="18"
-                              Data="{StaticResource GeminiLogoGeometry}"
-                              Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType={x:Type ui:Button}}}"
-                              Stretch="Uniform" />
+                        <Path Data="{StaticResource GeminiLogoGeometry}" Style="{StaticResource FooterTabPathStyle}" />
                     </ui:Button>
                     <ui:Button x:Name="OpenCodeTabButton"
                             Command="{Binding ShowOpenCodeCommand}"
@@ -2515,11 +2333,7 @@
                             Visibility="{Binding ShowOpenCodePage, Converter={StaticResource BooleanToVisibilityConverter}}"
                             Selector.IsSelected="{Binding IsOpenCodeVisible, Mode=OneWay}"
                             Style="{StaticResource TabButtonStyle}">
-                        <Path Width="15"
-                              Height="18"
-                              Data="{StaticResource OpenCodeLogoGeometry}"
-                              Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType={x:Type ui:Button}}}"
-                              Stretch="Uniform" />
+                        <Path Width="15" Data="{StaticResource OpenCodeLogoGeometry}" Style="{StaticResource FooterTabPathStyle}" />
                     </ui:Button>
                     <ui:Button Command="{Binding ShowApiCommand}"
                             Content="&#xE774;"

@@ -158,7 +158,8 @@ public static class AppUpdateInstaller
         List<string> sourceFiles = AppUpdatePaths.EnumerateRelativeFiles(source);
         foreach (string relativePath in sourceFiles)
         {
-            if (IsPreservedSettings(relativePath) || IsExecutable(relativePath))
+            if (string.Equals(relativePath, CodexTrayDefaults.SettingsFileName, StringComparison.OrdinalIgnoreCase)
+                || string.Equals(relativePath, CodexTrayDefaults.AppName + ".exe", StringComparison.OrdinalIgnoreCase))
             {
                 continue;
             }
@@ -173,22 +174,6 @@ public static class AppUpdateInstaller
         }
 
         CopyFile(Path.Combine(source, executable), Path.Combine(target, executable));
-    }
-
-    /// <summary>
-    /// Returns true for the root settings file that belongs to the user.
-    /// </summary>
-    private static bool IsPreservedSettings(string relativePath)
-    {
-        return string.Equals(relativePath, CodexTrayDefaults.SettingsFileName, StringComparison.OrdinalIgnoreCase);
-    }
-
-    /// <summary>
-    /// Returns true for the application executable at the root of a package.
-    /// </summary>
-    private static bool IsExecutable(string relativePath)
-    {
-        return string.Equals(relativePath, CodexTrayDefaults.AppName + ".exe", StringComparison.OrdinalIgnoreCase);
     }
 
     /// <summary>
@@ -291,10 +276,7 @@ internal static class AppUpdatePaths
                     throw new AppUpdateException("The update folder contains a symbolic link or reparse point.");
                 }
             }
-            catch (FileNotFoundException)
-            {
-            }
-            catch (DirectoryNotFoundException)
+            catch (Exception exception) when (exception is FileNotFoundException or DirectoryNotFoundException)
             {
             }
 

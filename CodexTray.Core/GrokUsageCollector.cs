@@ -111,9 +111,7 @@ public sealed class GrokUsageCollector
         GrokUsageSnapshot? usage = dashboard.Usage;
         if (usage == null)
         {
-            return new GrokPluginUsage(
-                new UsageLimit { Name = "weekly", UsedPercent = 100, RemainingPercent = 0 },
-                CodexTrayDefaults.UnavailableDisplay);
+            return new GrokPluginUsage(UsageLimit.Unavailable("weekly"), CodexTrayDefaults.UnavailableDisplay);
         }
 
         int usedPercent = (int)Math.Round(Math.Clamp(usage.UsedPercent, 0, 100), MidpointRounding.AwayFromZero);
@@ -480,57 +478,47 @@ public sealed class GrokUsageCollector
     private static GrokBuildCredential CreateGrokBuildCredential(string authPath, string entryKey, JsonElement entry)
     {
         string accessToken = entry.GetProperty("key").GetString() ?? string.Empty;
-        string? refreshToken = null;
-        if (entry.TryGetProperty("refresh_token", out JsonElement refresh) &&
-            refresh.ValueKind == JsonValueKind.String &&
-            !string.IsNullOrWhiteSpace(refresh.GetString()))
-        {
-            refreshToken = refresh.GetString();
-        }
-        else if (entry.TryGetProperty("refresh", out JsonElement legacyRefresh) &&
-                 legacyRefresh.ValueKind == JsonValueKind.String &&
-                 !string.IsNullOrWhiteSpace(legacyRefresh.GetString()))
-        {
-            refreshToken = legacyRefresh.GetString();
-        }
+        string? refreshToken = FirstNonEmptyString(entry, "refresh_token", "refresh");
+        DateTimeOffset? expiresAt = FirstParsedDate(entry, "expires_at", "expires");
 
-        DateTimeOffset? expiresAt = null;
-        if (entry.TryGetProperty("expires_at", out JsonElement expiresAtElement) &&
-            DateTimeOffset.TryParse(expiresAtElement.GetString(), CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal, out DateTimeOffset parsedExpiresAt))
+        string clientId = FirstNonEmptyString(entry, "oidc_client_id") ?? k_DefaultClientId;
+        if (clientId == k_DefaultClientId && entryKey.LastIndexOf("::", StringComparison.Ordinal) is int separator and >= 0)
         {
-            expiresAt = parsedExpiresAt;
-        }
-        else if (entry.TryGetProperty("expires", out JsonElement expiresElement) &&
-                 DateTimeOffset.TryParse(expiresElement.GetString(), CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal, out DateTimeOffset parsedExpires))
-        {
-            expiresAt = parsedExpires;
-        }
-
-        string clientId = k_DefaultClientId;
-        if (entry.TryGetProperty("oidc_client_id", out JsonElement oidcClientId) &&
-            oidcClientId.ValueKind == JsonValueKind.String &&
-            !string.IsNullOrWhiteSpace(oidcClientId.GetString()))
-        {
-            clientId = oidcClientId.GetString()!;
-        }
-        else
-        {
-            int separator = entryKey.LastIndexOf("::", StringComparison.Ordinal);
-            if (separator >= 0)
+            string suffix = entryKey[(separator + 2)..].Trim();
+            if (!string.IsNullOrWhiteSpace(suffix))
             {
-                string suffix = entryKey[(separator + 2)..].Trim();
-                if (!string.IsNullOrWhiteSpace(suffix))
-                {
-                    clientId = suffix;
-                }
+                clientId = suffix;
             }
         }
 
-        string userId = entry.TryGetProperty("user_id", out JsonElement userIdElement) &&
-            userIdElement.ValueKind == JsonValueKind.String
-                ? userIdElement.GetString() ?? string.Empty
-                : string.Empty;
-        return new GrokBuildCredential(authPath, entryKey, entry.GetRawText(), accessToken, refreshToken, expiresAt, clientId, userId);
+        return new GrokBuildCredential(authPath, entryKey, entry.GetRawText(), accessToken, refreshToken, expiresAt, clientId, ReadJsonString(entry, "user_id"));
+
+        static string? FirstNonEmptyString(JsonElement obj, params string[] names)
+        {
+            foreach (string name in names)
+            {
+                if (obj.TryGetProperty(name, out JsonElement prop) && prop.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(prop.GetString()))
+                {
+                    return prop.GetString();
+                }
+            }
+
+            return null;
+        }
+
+        static DateTimeOffset? FirstParsedDate(JsonElement obj, params string[] names)
+        {
+            foreach (string name in names)
+            {
+                if (obj.TryGetProperty(name, out JsonElement prop) &&
+                    DateTimeOffset.TryParse(prop.GetString(), CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal, out DateTimeOffset parsed))
+                {
+                    return parsed;
+                }
+            }
+
+            return null;
+        }
     }
 
     /// <summary>

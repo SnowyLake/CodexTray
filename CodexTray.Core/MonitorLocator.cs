@@ -95,11 +95,7 @@ internal static class MonitorLocator
             {
                 canSearch = (drive.DriveType == DriveType.Fixed || drive.DriveType == DriveType.Removable) && drive.IsReady;
             }
-            catch (IOException)
-            {
-                canSearch = false;
-            }
-            catch (UnauthorizedAccessException)
+            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
             {
                 canSearch = false;
             }
@@ -143,11 +139,7 @@ internal static class MonitorLocator
             };
             files = enumerable.Take(3).GetEnumerator();
         }
-        catch (IOException)
-        {
-            yield break;
-        }
-        catch (UnauthorizedAccessException)
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
         {
             yield break;
         }
@@ -168,11 +160,7 @@ internal static class MonitorLocator
                     file = files.Current;
                     cancellationToken.ThrowIfCancellationRequested();
                 }
-                catch (IOException)
-                {
-                    yield break;
-                }
-                catch (UnauthorizedAccessException)
+                catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
                 {
                     yield break;
                 }

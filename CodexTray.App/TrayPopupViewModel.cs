@@ -593,17 +593,12 @@ internal sealed partial class TrayPopupViewModel : ObservableObject
         BrowseTrafficMonitorCommand = new RelayCommand(() => BrowseMonitorFolder("Select TrafficMonitor folder", TrafficMonitorDir, value => TrafficMonitorDir = value));
         AutoDetectLiteMonitorCommand = new AsyncRelayCommand(cancellationToken => DetectLiteMonitorAsync(showNotFound: true, cancellationToken));
         AutoDetectTrafficMonitorCommand = new AsyncRelayCommand(cancellationToken => DetectTrafficMonitorAsync(showNotFound: true, cancellationToken));
-        m_CurrentPage = (settings.VisiblePages & PageItem.Codex) != 0
-            ? k_CodexPageName
-            : (settings.VisiblePages & PageItem.Grok) != 0
-                ? k_GrokPageName
-                : (settings.VisiblePages & PageItem.Gemini) != 0
-                    ? k_GeminiPageName
-                    : (settings.VisiblePages & PageItem.OpenCode) != 0
-                        ? k_OpenCodePageName
-                        : (settings.VisiblePages & PageItem.Apis) != 0
-                            ? k_ApiPageName
-                            : k_SettingsPageName;
+        m_CurrentPage = (settings.VisiblePages & PageItem.Codex) != 0 ? k_CodexPageName
+            : (settings.VisiblePages & PageItem.Grok) != 0 ? k_GrokPageName
+            : (settings.VisiblePages & PageItem.Gemini) != 0 ? k_GeminiPageName
+            : (settings.VisiblePages & PageItem.OpenCode) != 0 ? k_OpenCodePageName
+            : (settings.VisiblePages & PageItem.Apis) != 0 ? k_ApiPageName
+            : k_SettingsPageName;
         LoadSettings(settings);
         LoadApiMonitors(settings.ApiMonitors);
     }
@@ -690,34 +685,11 @@ internal sealed partial class TrayPopupViewModel : ObservableObject
         EvaluateDirtyState();
     }
 
-    /// <summary>
-    /// Recomputes dirty state after the LiteMonitor directory changes.
-    /// </summary>
     partial void OnLiteMonitorDirChanged(string value) => EvaluateDirtyState();
-
-    /// <summary>
-    /// Recomputes dirty state after the TrafficMonitor directory changes.
-    /// </summary>
     partial void OnTrafficMonitorDirChanged(string value) => EvaluateDirtyState();
-
-    /// <summary>
-    /// Recomputes dirty state after the port text changes.
-    /// </summary>
     partial void OnPortTextChanged(string value) => EvaluateDirtyState();
-
-    /// <summary>
-    /// Recomputes dirty state after the refresh interval text changes.
-    /// </summary>
     partial void OnRefreshIntervalTextChanged(string value) => EvaluateDirtyState();
-
-    /// <summary>
-    /// Recomputes dirty state after the startup setting changes.
-    /// </summary>
     partial void OnStartWithWindowsChanged(bool value) => EvaluateDirtyState();
-
-    /// <summary>
-    /// Recomputes dirty state after the absolute reset-time setting changes.
-    /// </summary>
     partial void OnUseAbsoluteResetTimeChanged(bool value) => EvaluateDirtyState();
 
     /// <summary>
@@ -847,24 +819,12 @@ internal sealed partial class TrayPopupViewModel : ObservableObject
         CodexUsageState.Update(response?.Available == true, timestamp, response?.Error);
         CodexResetState.Update(response?.ResetCredits.Available == true, timestamp, response?.ResetCredits.Error);
 
-        if (response == null)
+        if (response is not { Available: true })
         {
             CodexPlanDisplay = "UNKNOWN";
             CodexPlanBadgeBrush = s_PlanBadgeInactiveBrush;
             CodexStatusDotBrush = s_RedBrush;
-            CodexUpdatedAtDisplay = FormatUpdatedAt(null);
-            CodexWeeklyQuota.UpdateUnavailable();
-            CodexSessionQuota.Hide();
-            UpdateResetCredits(null);
-            return;
-        }
-
-        if (!response.Available)
-        {
-            CodexPlanDisplay = "UNKNOWN";
-            CodexPlanBadgeBrush = s_PlanBadgeInactiveBrush;
-            CodexStatusDotBrush = s_RedBrush;
-            CodexUpdatedAtDisplay = $"Error{FormatResponseError(response)}";
+            CodexUpdatedAtDisplay = response == null ? FormatUpdatedAt(null) : $"Error{FormatResponseError(response)}";
             CodexWeeklyQuota.UpdateUnavailable();
             CodexSessionQuota.Hide();
             UpdateResetCredits(null);
@@ -967,26 +927,10 @@ internal sealed partial class TrayPopupViewModel : ObservableObject
         UpdateGrokStatus();
     }
 
-    /// <summary>
-    /// Combines the independently published Grok billing and local-cost availability.
-    /// </summary>
     private void UpdateGrokStatus()
     {
         GrokUsageDashboard dashboard = m_GrokDashboard;
-        bool usageAvailable = dashboard.Usage != null;
-        bool tokenCostAvailable = m_GrokTokenCostAvailable;
-        GrokStatusDotBrush = usageAvailable && tokenCostAvailable
-            ? s_GreenBrush
-            : usageAvailable || tokenCostAvailable
-                ? s_YellowBrush
-                : s_RedBrush;
-        GrokUpdatedAtDisplay = usageAvailable && tokenCostAvailable
-            ? FormatUpdatedAt(dashboard.UpdatedAt.ToString("O", CultureInfo.InvariantCulture))
-            : usageAvailable
-                ? "Usage updated, Token Cost N/A"
-                : tokenCostAvailable
-                    ? "Token Cost updated, Usage N/A"
-                    : "Update error";
+        (GrokStatusDotBrush, GrokUpdatedAtDisplay) = CombineSourceStatus(dashboard.Usage != null, m_GrokTokenCostAvailable, dashboard.UpdatedAt);
     }
 
     /// <summary>
@@ -1046,24 +990,12 @@ internal sealed partial class TrayPopupViewModel : ObservableObject
         UpdateGeminiStatus();
     }
 
-    /// <summary>
-    /// Combines the independently published Gemini quota and local-cost availability.
-    /// </summary>
     private void UpdateGeminiStatus()
     {
         GeminiUsageSnapshot snapshot = m_GeminiDashboard.Snapshot;
         bool usageAvailable = snapshot.IsAvailable;
-        bool tokenCostAvailable = m_GeminiTokenCostAvailable;
-        GeminiStatusDotBrush = usageAvailable && tokenCostAvailable
-            ? s_GreenBrush
-            : usageAvailable || tokenCostAvailable
-                ? s_YellowBrush
-                : s_RedBrush;
-        GeminiUpdatedAtDisplay = usageAvailable && tokenCostAvailable
-            ? FormatUpdatedAt(snapshot.UpdatedAt.ToString("O", CultureInfo.InvariantCulture))
-            : usageAvailable
-                ? "Usage updated, Token Cost N/A"
-                : FormatGeminiFailureStatus(m_GeminiDashboard, tokenCostAvailable);
+        string? unavailableText = usageAvailable ? null : FormatGeminiFailureStatus(m_GeminiDashboard, m_GeminiTokenCostAvailable);
+        (GeminiStatusDotBrush, GeminiUpdatedAtDisplay) = CombineSourceStatus(usageAvailable, m_GeminiTokenCostAvailable, snapshot.UpdatedAt, unavailableText);
         GeminiStatusTooltip = !usageAvailable && snapshot.UpdatedAt != DateTimeOffset.MinValue && GeminiUsageState.Error.Length > 0
             ? GeminiUsageState.Tooltip
             : null;
@@ -1157,29 +1089,29 @@ internal sealed partial class TrayPopupViewModel : ObservableObject
         UpdateOpenCodeStatus();
     }
 
-    /// <summary>
-    /// Combines the independently published OpenCode quota and local-cost availability.
-    /// </summary>
     private void UpdateOpenCodeStatus()
     {
         OpenCodeUsageSnapshot snapshot = m_OpenCodeDashboard.Snapshot;
         bool usageAvailable = snapshot.IsAvailable;
-        bool tokenCostAvailable = m_OpenCodeTokenCostAvailable;
-        OpenCodeStatusDotBrush = usageAvailable && tokenCostAvailable
-            ? s_GreenBrush
-            : usageAvailable || tokenCostAvailable
-                ? s_YellowBrush
-                : s_RedBrush;
-        OpenCodeUpdatedAtDisplay = usageAvailable && tokenCostAvailable
-            ? FormatUpdatedAt(snapshot.UpdatedAt.ToString("O", CultureInfo.InvariantCulture))
-            : usageAvailable
-                ? "Usage updated, Token Cost N/A"
-                : tokenCostAvailable
-                    ? "Token Cost updated, Usage N/A"
-                    : "Update error";
+        (OpenCodeStatusDotBrush, OpenCodeUpdatedAtDisplay) = CombineSourceStatus(usageAvailable, m_OpenCodeTokenCostAvailable, snapshot.UpdatedAt);
         OpenCodeStatusTooltip = !usageAvailable && snapshot.UpdatedAt != DateTimeOffset.MinValue && OpenCodeUsageState.Error.Length > 0
             ? OpenCodeUsageState.Tooltip
             : null;
+    }
+
+    private static (Media.Brush DotBrush, string UpdatedAtDisplay) CombineSourceStatus(
+        bool usageAvailable,
+        bool tokenCostAvailable,
+        DateTimeOffset updatedAt,
+        string? unavailableTextOverride = null)
+    {
+        Media.Brush dotBrush = usageAvailable && tokenCostAvailable ? s_GreenBrush : usageAvailable || tokenCostAvailable ? s_YellowBrush : s_RedBrush;
+        string display = usageAvailable && tokenCostAvailable
+            ? FormatUpdatedAt(updatedAt.ToString("O", CultureInfo.InvariantCulture))
+            : usageAvailable
+                ? "Usage updated, Token Cost N/A"
+                : unavailableTextOverride ?? (tokenCostAvailable ? "Token Cost updated, Usage N/A" : "Update error");
+        return (dotBrush, display);
     }
 
     /// <summary>
@@ -1205,54 +1137,21 @@ internal sealed partial class TrayPopupViewModel : ObservableObject
         return normalized.Length == 0 ? "UNKNOWN" : normalized;
     }
 
-    /// <summary>
-    /// Shows the Codex dashboard page inside the tray popup.
-    /// </summary>
     [RelayCommand]
-    public void ShowCodex()
-    {
-        SetPage(k_CodexPageName);
-    }
+    public void ShowCodex() => SetPage(k_CodexPageName);
 
-    /// <summary>
-    /// Shows the Grok dashboard page inside the tray popup.
-    /// </summary>
     [RelayCommand]
-    public void ShowGrok()
-    {
-        SetPage(k_GrokPageName);
-    }
+    public void ShowGrok() => SetPage(k_GrokPageName);
 
-    /// <summary>
-    /// Shows the Gemini dashboard page inside the tray popup.
-    /// </summary>
     [RelayCommand]
-    public void ShowGemini()
-    {
-        SetPage(k_GeminiPageName);
-    }
+    public void ShowGemini() => SetPage(k_GeminiPageName);
 
-    /// <summary>
-    /// Shows the OpenCode dashboard page inside the tray popup.
-    /// </summary>
     [RelayCommand]
-    public void ShowOpenCode()
-    {
-        SetPage(k_OpenCodePageName);
-    }
+    public void ShowOpenCode() => SetPage(k_OpenCodePageName);
 
-    /// <summary>
-    /// Shows the API monitoring page inside the tray popup.
-    /// </summary>
     [RelayCommand]
-    public void ShowApi()
-    {
-        SetPage(k_ApiPageName);
-    }
+    public void ShowApi() => SetPage(k_ApiPageName);
 
-    /// <summary>
-    /// Shows the settings page inside the tray popup.
-    /// </summary>
     [RelayCommand]
     public void ShowSettings()
     {
@@ -1264,14 +1163,8 @@ internal sealed partial class TrayPopupViewModel : ObservableObject
         SetPage(k_SettingsPageName);
     }
 
-    /// <summary>
-    /// Shows the about page inside the tray popup.
-    /// </summary>
     [RelayCommand]
-    public void ShowAbout()
-    {
-        SetPage(k_AboutPageName);
-    }
+    public void ShowAbout() => SetPage(k_AboutPageName);
 
     /// <summary>
     /// Sets the active popup page.
@@ -1691,22 +1584,46 @@ internal sealed partial class TrayPopupViewModel : ObservableObject
         OnPropertyChanged(nameof(IsModalOpen));
     }
 
-    /// <summary>
-    /// Auto detects the LiteMonitor directory off the UI thread.
-    /// </summary>
-    public async Task DetectLiteMonitorAsync(bool showNotFound, CancellationToken cancellationToken = default)
+    public Task DetectLiteMonitorAsync(bool showNotFound, CancellationToken cancellationToken = default) =>
+        DetectMonitorAsync(
+            "LiteMonitor",
+            () => IsDetectingLiteMonitor,
+            value => IsDetectingLiteMonitor = value,
+            value => LiteMonitorDir = value,
+            token => LiteMonitorLocator.AutoDetect(cancellationToken: token),
+            showNotFound,
+            cancellationToken);
+
+    public Task DetectTrafficMonitorAsync(bool showNotFound, CancellationToken cancellationToken = default) =>
+        DetectMonitorAsync(
+            "TrafficMonitor",
+            () => IsDetectingTrafficMonitor,
+            value => IsDetectingTrafficMonitor = value,
+            value => TrafficMonitorDir = value,
+            token => TrafficMonitorLocator.AutoDetect(cancellationToken: token),
+            showNotFound,
+            cancellationToken);
+
+    private async Task DetectMonitorAsync(
+        string monitorName,
+        Func<bool> isDetecting,
+        Action<bool> setDetecting,
+        Action<string> setDirectory,
+        Func<CancellationToken, string> autoDetect,
+        bool showNotFound,
+        CancellationToken cancellationToken)
     {
         AppSettings settingsAtStart = m_Settings;
-        if (IsDetectingLiteMonitor)
+        if (isDetecting())
         {
             return;
         }
 
-        IsDetectingLiteMonitor = true;
+        setDetecting(true);
         try
         {
             // Manual detect always runs a full scan instead of short-circuiting on the current path.
-            string detected = await Task.Run(() => LiteMonitorLocator.AutoDetect(cancellationToken: cancellationToken), cancellationToken).ConfigureAwait(true);
+            string detected = await Task.Run(() => autoDetect(cancellationToken), cancellationToken).ConfigureAwait(true);
             cancellationToken.ThrowIfCancellationRequested();
             if (!ReferenceEquals(settingsAtStart, m_Settings))
             {
@@ -1714,66 +1631,23 @@ internal sealed partial class TrayPopupViewModel : ObservableObject
             }
             if (string.IsNullOrWhiteSpace(detected))
             {
-                LiteMonitorDir = CodexTrayDefaults.PluginPathNone;
+                setDirectory(CodexTrayDefaults.PluginPathNone);
                 if (showNotFound)
                 {
-                    InAppDialogRequested?.Invoke(new InAppDialogRequest("LiteMonitor not found", "LiteMonitor was not found.", "OK"));
+                    InAppDialogRequested?.Invoke(new InAppDialogRequest($"{monitorName} not found", $"{monitorName} was not found.", "OK"));
                 }
 
                 return;
             }
 
-            LiteMonitorDir = detected;
+            setDirectory(detected);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
         }
         finally
         {
-            IsDetectingLiteMonitor = false;
-        }
-    }
-
-    /// <summary>
-    /// Auto detects the TrafficMonitor directory off the UI thread.
-    /// </summary>
-    public async Task DetectTrafficMonitorAsync(bool showNotFound, CancellationToken cancellationToken = default)
-    {
-        AppSettings settingsAtStart = m_Settings;
-        if (IsDetectingTrafficMonitor)
-        {
-            return;
-        }
-
-        IsDetectingTrafficMonitor = true;
-        try
-        {
-            // Manual detect always runs a full scan instead of short-circuiting on the current path.
-            string detected = await Task.Run(() => TrafficMonitorLocator.AutoDetect(cancellationToken: cancellationToken), cancellationToken).ConfigureAwait(true);
-            cancellationToken.ThrowIfCancellationRequested();
-            if (!ReferenceEquals(settingsAtStart, m_Settings))
-            {
-                return;
-            }
-            if (string.IsNullOrWhiteSpace(detected))
-            {
-                TrafficMonitorDir = CodexTrayDefaults.PluginPathNone;
-                if (showNotFound)
-                {
-                    InAppDialogRequested?.Invoke(new InAppDialogRequest("TrafficMonitor not found", "TrafficMonitor was not found.", "OK"));
-                }
-
-                return;
-            }
-
-            TrafficMonitorDir = detected;
-        }
-        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
-        {
-        }
-        finally
-        {
-            IsDetectingTrafficMonitor = false;
+            setDetecting(false);
         }
     }
 

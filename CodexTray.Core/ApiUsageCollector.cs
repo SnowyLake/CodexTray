@@ -148,13 +148,7 @@ public sealed class ApiUsageCollector
 
         try
         {
-            using HttpRequestMessage request = new(HttpMethod.Get, uri);
-            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", monitor.ApiKey);
-            request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
-            if (monitor.Provider == ApiMonitorSettings.NewApiProvider)
-            {
-                request.Headers.TryAddWithoutValidation("New-Api-User", monitor.UserId);
-            }
+            using HttpRequestMessage request = CreateAuthorizedRequest(uri!, monitor.ApiKey, monitor.Provider == ApiMonitorSettings.NewApiProvider ? monitor.UserId : null);
 
             using HttpResponseMessage response = await UsageHttp.SendAsync(ClientFor(uri!), request, cancellationToken).ConfigureAwait(false);
             string body = await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
@@ -201,9 +195,7 @@ public sealed class ApiUsageCollector
         {
             for (int pageIndex = 0; pageIndex < 7; pageIndex++)
             {
-                using HttpRequestMessage request = new(HttpMethod.Get, BuildOpenAiCostsUri(uri!, monthStart, rangeEnd, today.Day, page));
-                request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", monitor.ApiKey);
-                request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
+                using HttpRequestMessage request = CreateAuthorizedRequest(BuildOpenAiCostsUri(uri!, monthStart, rangeEnd, today.Day, page), monitor.ApiKey);
                 using HttpResponseMessage response = await UsageHttp.SendAsync(ClientFor(uri!), request, cancellationToken).ConfigureAwait(false);
                 string body = await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
                 if (!response.IsSuccessStatusCode)
@@ -451,6 +443,19 @@ public sealed class ApiUsageCollector
         };
         uri = builder.Uri;
         return true;
+    }
+
+    private static HttpRequestMessage CreateAuthorizedRequest(Uri uri, string apiKey, string? newApiUserId = null)
+    {
+        HttpRequestMessage request = new(HttpMethod.Get, uri);
+        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", apiKey);
+        request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
+        if (newApiUserId != null)
+        {
+            request.Headers.TryAddWithoutValidation("New-Api-User", newApiUserId);
+        }
+
+        return request;
     }
 
     /// <summary>

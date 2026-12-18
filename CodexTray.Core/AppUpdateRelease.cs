@@ -290,18 +290,7 @@ public static class AppUpdateArguments
     /// <summary>
     /// Returns true when the process was started to apply an update.
     /// </summary>
-    public static bool IsApplyRequest(IReadOnlyList<string> args)
-    {
-        foreach (string arg in args)
-        {
-            if (string.Equals(arg, ApplySwitch, StringComparison.Ordinal))
-            {
-                return true;
-            }
-        }
-
-        return false;
-    }
+    public static bool IsApplyRequest(IReadOnlyList<string> args) => args.Contains(ApplySwitch, StringComparer.Ordinal);
 
     /// <summary>
     /// Builds the argument list for the temporary update process.
@@ -355,55 +344,25 @@ public static class AppUpdateArguments
                 return false;
             }
 
-            if (string.Equals(arg, WaitPidOption, StringComparison.Ordinal))
+            switch (arg)
             {
-                if (waitForProcessId != null || !int.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out int processId))
-                {
+                case WaitPidOption when waitForProcessId == null && int.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out int processId):
+                    waitForProcessId = processId;
+                    break;
+                case ParentStartedUtcOption when parentStartedUtc == null && DateTimeOffset.TryParse(value, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out DateTimeOffset started):
+                    parentStartedUtc = started.ToUniversalTime();
+                    break;
+                case SourceOption when source == null:
+                    source = value;
+                    break;
+                case TargetOption when target == null:
+                    target = value;
+                    break;
+                case RestartOption when restart == null:
+                    restart = value;
+                    break;
+                default:
                     return false;
-                }
-
-                waitForProcessId = processId;
-            }
-            else if (string.Equals(arg, ParentStartedUtcOption, StringComparison.Ordinal))
-            {
-                if (parentStartedUtc != null
-                    || !DateTimeOffset.TryParse(value, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out DateTimeOffset started))
-                {
-                    return false;
-                }
-
-                parentStartedUtc = started.ToUniversalTime();
-            }
-            else if (string.Equals(arg, SourceOption, StringComparison.Ordinal))
-            {
-                if (source != null)
-                {
-                    return false;
-                }
-
-                source = value;
-            }
-            else if (string.Equals(arg, TargetOption, StringComparison.Ordinal))
-            {
-                if (target != null)
-                {
-                    return false;
-                }
-
-                target = value;
-            }
-            else if (string.Equals(arg, RestartOption, StringComparison.Ordinal))
-            {
-                if (restart != null)
-                {
-                    return false;
-                }
-
-                restart = value;
-            }
-            else
-            {
-                return false;
             }
         }
 

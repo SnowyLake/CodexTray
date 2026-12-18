@@ -71,7 +71,7 @@ internal sealed partial class ApiMonitorViewModel : ObservableObject
 
             ApiKey = string.Empty;
             UserId = string.Empty;
-            if (BaseUrl.Length == 0 || IsDefaultBaseUrl(BaseUrl))
+            if (BaseUrl.Length == 0 || s_DefaultBaseUrls.Contains(BaseUrl, StringComparer.Ordinal))
             {
                 BaseUrl = GetDefaultBaseUrl(normalized);
             }
@@ -185,28 +185,22 @@ internal sealed partial class ApiMonitorViewModel : ObservableObject
         }.Normalize();
     }
 
-    /// <summary>
-    /// Returns the default base URL for a provider.
-    /// </summary>
-    private static string GetDefaultBaseUrl(string provider)
-    {
-        return provider switch
-        {
-            ApiMonitorSettings.OpenAiProvider => "https://api.openai.com",
-            ApiMonitorSettings.DeepSeekProvider => "https://api.deepseek.com",
-            ApiMonitorSettings.OpenRouterProvider => "https://openrouter.ai",
-            ApiMonitorSettings.VercelProvider => "https://ai-gateway.vercel.sh",
-            _ => string.Empty,
-        };
-    }
+    private static readonly string[] s_DefaultBaseUrls =
+    [
+        "https://api.openai.com",
+        "https://api.deepseek.com",
+        "https://openrouter.ai",
+        "https://ai-gateway.vercel.sh",
+    ];
 
-    /// <summary>
-    /// Returns whether a URL is one of the built-in provider defaults.
-    /// </summary>
-    private static bool IsDefaultBaseUrl(string baseUrl)
+    private static string GetDefaultBaseUrl(string provider) => provider switch
     {
-        return baseUrl is "https://api.openai.com" or "https://api.deepseek.com" or "https://openrouter.ai" or "https://ai-gateway.vercel.sh";
-    }
+        ApiMonitorSettings.OpenAiProvider => s_DefaultBaseUrls[0],
+        ApiMonitorSettings.DeepSeekProvider => s_DefaultBaseUrls[1],
+        ApiMonitorSettings.OpenRouterProvider => s_DefaultBaseUrls[2],
+        ApiMonitorSettings.VercelProvider => s_DefaultBaseUrls[3],
+        _ => string.Empty,
+    };
 
     /// <summary>
     /// Updates the card with a completed usage query.

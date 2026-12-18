@@ -74,6 +74,45 @@ public sealed class UsageLimit
     [JsonPropertyName("reset_label")]
     public string ResetLabel { get; set; } = string.Empty;
 
+    internal static UsageLimit Unavailable(string name) => new() { Name = name, UsedPercent = 100, RemainingPercent = 0 };
+
+    internal static string FormatResetClock(long epochSeconds, DateTimeOffset now)
+    {
+        return epochSeconds <= 0
+            ? "unknown"
+            : DateTimeOffset.FromUnixTimeSeconds(epochSeconds).ToOffset(now.Offset).ToString("HH:mm", CultureInfo.InvariantCulture);
+    }
+
+    internal static string FormatSessionResetLabel(long epochSeconds, DateTimeOffset now)
+    {
+        if (epochSeconds <= 0)
+        {
+            return "unknown";
+        }
+
+        TimeSpan remaining = GetRemainingTime(epochSeconds, now);
+        return string.Create(CultureInfo.InvariantCulture, $"{(long)Math.Floor(remaining.TotalHours)}h{remaining.Minutes:D2}m");
+    }
+
+    internal static string FormatWindowResetLabel(UsageLimit limit, bool useAbsoluteResetTime, DateTimeOffset now, int shortWindowMinutes)
+    {
+        if (limit.ResetsAt <= 0)
+        {
+            return "unknown";
+        }
+
+        if (limit.WindowMinutes > 0 && limit.WindowMinutes <= shortWindowMinutes)
+        {
+            return useAbsoluteResetTime
+                ? FormatResetClock(limit.ResetsAt, now)
+                : FormatSessionResetLabel(limit.ResetsAt, now);
+        }
+
+        return useAbsoluteResetTime
+            ? FormatResetDate(limit.ResetsAt, now)
+            : FormatResetLabel(limit.ResetsAt, now);
+    }
+
     /// <summary>
     /// Formats a reset epoch as a countdown label.
     /// </summary>

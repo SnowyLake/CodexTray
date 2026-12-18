@@ -602,11 +602,8 @@ internal sealed class TrayController : IDisposable
             return false;
         }
 
+        PageItem previousPages = m_Settings.VisiblePages;
         int previousPort = m_Settings.Port;
-        bool codexWasEnabled = (m_Settings.VisiblePages & PageItem.Codex) != 0;
-        bool grokWasEnabled = (m_Settings.VisiblePages & PageItem.Grok) != 0;
-        bool geminiWasEnabled = (m_Settings.VisiblePages & PageItem.Gemini) != 0;
-        bool openCodeWasEnabled = (m_Settings.VisiblePages & PageItem.OpenCode) != 0;
         bool serviceWasRequired = IsPluginServiceRequired;
         AppSettings candidate = m_Settings.Copy();
         m_PopupViewModel?.ApplySettings(candidate, markSaved: false);
@@ -619,21 +616,18 @@ internal sealed class TrayController : IDisposable
         m_Settings = candidate;
         m_PopupViewModel?.AcceptSavedSettings(candidate);
         ConfigureRefreshTimer();
-        bool codexIsEnabled = (m_Settings.VisiblePages & PageItem.Codex) != 0;
-        bool grokIsEnabled = (m_Settings.VisiblePages & PageItem.Grok) != 0;
-        bool geminiIsEnabled = (m_Settings.VisiblePages & PageItem.Gemini) != 0;
-        bool openCodeIsEnabled = (m_Settings.VisiblePages & PageItem.OpenCode) != 0;
-        if (codexWasEnabled && !codexIsEnabled)
+        PageItem hiddenPages = previousPages & ~m_Settings.VisiblePages;
+        if ((hiddenPages & PageItem.Codex) != 0)
         {
             m_UsageCache.ClearCodex();
         }
 
-        if (grokWasEnabled && !grokIsEnabled)
+        if ((hiddenPages & PageItem.Grok) != 0)
         {
             m_UsageCache.ClearGrok();
         }
 
-        if (geminiWasEnabled && !geminiIsEnabled)
+        if ((hiddenPages & PageItem.Gemini) != 0)
         {
             m_UsageCache.ClearGemini();
             ResetGeminiQuota();
@@ -641,7 +635,7 @@ internal sealed class TrayController : IDisposable
             m_PopupViewModel?.UpdateGeminiTokenCost(null);
         }
 
-        if (openCodeWasEnabled && !openCodeIsEnabled)
+        if ((hiddenPages & PageItem.OpenCode) != 0)
         {
             m_UsageCache.ClearOpenCode();
             m_PopupViewModel?.UpdateOpenCodeDashboard(OpenCodeUsageDashboard.Empty);
@@ -691,10 +685,19 @@ internal sealed class TrayController : IDisposable
         m_RefreshTimer.Start();
     }
 
-    /// <summary>
-    /// Installs the LiteMonitor plugin file.
-    /// </summary>
-    private void InstallLiteMonitorPlugin()
+    private void InstallLiteMonitorPlugin() => InstallPlugin(
+        "LiteMonitor",
+        () => m_Settings.LiteMonitorDir,
+        LiteMonitorLocator.IsLiteMonitorDirectory,
+        (directory, port) => LiteMonitorPluginInstaller.Install(directory, port));
+
+    private void InstallTrafficMonitorPlugin() => InstallPlugin(
+        "TrafficMonitor",
+        () => m_Settings.TrafficMonitorDir,
+        TrafficMonitorLocator.IsTrafficMonitorDirectory,
+        (directory, port) => TrafficMonitorPluginInstaller.Install(directory, port));
+
+    private void InstallPlugin(string monitorName, Func<string> getDirectory, Func<string, bool> isValidDirectory, Func<string, int, string> install)
     {
         if (m_SettingsStore.IsWriteBlocked)
         {
@@ -709,49 +712,15 @@ internal sealed class TrayController : IDisposable
                 return;
             }
 
-            if (!TryValidateLiteMonitorDirectory(m_Settings.LiteMonitorDir, out string message))
+            if (!TryValidateMonitorDirectory(monitorName, getDirectory(), isValidDirectory, out string message))
             {
                 ShowWarning(message);
                 return;
             }
 
-            string targetPath = LiteMonitorPluginInstaller.Install(m_Settings.LiteMonitorDir, m_Settings.Port);
+            string targetPath = install(getDirectory(), m_Settings.Port);
             RefreshPopupStatus();
-            ShowInformation($"Installed LiteMonitor plugin:\n{targetPath}");
-        }
-        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or DirectoryNotFoundException)
-        {
-            ShowWarning(exception.Message);
-        }
-    }
-
-    /// <summary>
-    /// Installs the TrafficMonitor plugin file.
-    /// </summary>
-    private void InstallTrafficMonitorPlugin()
-    {
-        if (m_SettingsStore.IsWriteBlocked)
-        {
-            ShowWarning(m_SettingsStore.LoadError);
-            return;
-        }
-
-        try
-        {
-            if (!SaveSettings())
-            {
-                return;
-            }
-
-            if (!TryValidateTrafficMonitorDirectory(m_Settings.TrafficMonitorDir, out string message))
-            {
-                ShowWarning(message);
-                return;
-            }
-
-            string targetPath = TrafficMonitorPluginInstaller.Install(m_Settings.TrafficMonitorDir, m_Settings.Port);
-            RefreshPopupStatus();
-            ShowInformation($"Installed TrafficMonitor plugin:\n{targetPath}");
+            ShowInformation($"Installed {monitorName} plugin:\n{targetPath}");
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or DirectoryNotFoundException)
         {
@@ -785,29 +754,19 @@ internal sealed class TrayController : IDisposable
     internal static string BuildTrayTooltip(PageItem visiblePages, UsageResponse? usage)
     {
         List<string> lines = [];
-        if ((visiblePages & PageItem.Codex) != 0)
-        {
-            lines.Add("Codex W: " + (usage?.Available == true && usage.Limits.Weekly.WindowMinutes > 0 ? Percent(usage.Limits.Weekly) : "N/A"));
-        }
-        if ((visiblePages & PageItem.Grok) != 0)
-        {
-            lines.Add("Grok W: " + (usage?.Display.GrokWeekly != null && usage.Display.GrokWeekly != "N/A" ? Percent(usage.Limits.GrokWeekly) : "N/A"));
-        }
-        if ((visiblePages & PageItem.Gemini) != 0)
-        {
-            lines.Add("Gemini S: " + (usage?.Display.GeminiSession != null && usage.Display.GeminiSession != "N/A" ? Percent(usage.Limits.GeminiSession) : "N/A"));
-        }
-        if ((visiblePages & PageItem.OpenCode) != 0)
-        {
-            lines.Add("OpenCode S: " + (usage?.Display.OpenCodeSession != null && usage.Display.OpenCodeSession != "N/A" ? Percent(usage.Limits.OpenCodeSession) : "N/A"));
-        }
-
+        Add(PageItem.Codex, "Codex W", usage?.Available == true && usage.Limits.Weekly.WindowMinutes > 0, usage?.Limits.Weekly);
+        Add(PageItem.Grok, "Grok W", usage?.Display.GrokWeekly is not (null or "N/A"), usage?.Limits.GrokWeekly);
+        Add(PageItem.Gemini, "Gemini S", usage?.Display.GeminiSession is not (null or "N/A"), usage?.Limits.GeminiSession);
+        Add(PageItem.OpenCode, "OpenCode S", usage?.Display.OpenCodeSession is not (null or "N/A"), usage?.Limits.OpenCodeSession);
         return lines.Count == 0 ? CodexTrayDefaults.AppName : string.Join('\n', lines);
 
-        /// <summary>
-        /// Bounds the reported percent to a short numeric display.
-        /// </summary>
-        static string Percent(UsageLimit limit) => $"{Math.Clamp(limit.RemainingPercent, 0, 100)}%";
+        void Add(PageItem page, string label, bool available, UsageLimit? limit)
+        {
+            if ((visiblePages & page) != 0)
+            {
+                lines.Add($"{label}: {(available && limit != null ? $"{Math.Clamp(limit.RemainingPercent, 0, 100)}%" : "N/A")}");
+            }
+        }
     }
 
     /// <summary>
@@ -1212,21 +1171,18 @@ internal sealed class TrayController : IDisposable
         }
     }
 
-    /// <summary>
-    /// Validates the configured LiteMonitor installation directory.
-    /// </summary>
-    private static bool TryValidateLiteMonitorDirectory(string directory, out string message)
+    private static bool TryValidateMonitorDirectory(string monitorName, string directory, Func<string, bool> isValidDirectory, out string message)
     {
         string normalized = TrayPopupViewModel.PluginPathOrEmpty(directory);
         if (normalized.Length == 0)
         {
-            message = "LiteMonitor folder is not configured. Use Browse or Auto Detect first.";
+            message = $"{monitorName} folder is not configured. Use Browse or Auto Detect first.";
             return false;
         }
 
-        if (!LiteMonitorLocator.IsLiteMonitorDirectory(normalized))
+        if (!isValidDirectory(normalized))
         {
-            message = $"LiteMonitor.exe was not found in:\n{normalized}";
+            message = $"{monitorName}.exe was not found in:\n{normalized}";
             return false;
         }
 
@@ -1234,43 +1190,9 @@ internal sealed class TrayController : IDisposable
         return true;
     }
 
-    /// <summary>
-    /// Shows a warning in the tray panel.
-    /// </summary>
-    private void ShowWarning(string message)
-    {
-        PresentInAppDialog(new InAppDialogRequest("Warning", message, "OK"));
-    }
+    private void ShowWarning(string message) => PresentInAppDialog(new InAppDialogRequest("Warning", message, "OK"));
 
-    /// <summary>
-    /// Shows an informational message in the tray panel.
-    /// </summary>
-    private void ShowInformation(string message)
-    {
-        PresentInAppDialog(new InAppDialogRequest("Plugin installed", message, "OK"));
-    }
-
-    /// <summary>
-    /// Validates the configured TrafficMonitor installation directory.
-    /// </summary>
-    private static bool TryValidateTrafficMonitorDirectory(string directory, out string message)
-    {
-        string normalized = TrayPopupViewModel.PluginPathOrEmpty(directory);
-        if (normalized.Length == 0)
-        {
-            message = "TrafficMonitor folder is not configured. Use Browse or Auto Detect first.";
-            return false;
-        }
-
-        if (!TrafficMonitorLocator.IsTrafficMonitorDirectory(normalized))
-        {
-            message = $"TrafficMonitor.exe was not found in:\n{normalized}";
-            return false;
-        }
-
-        message = string.Empty;
-        return true;
-    }
+    private void ShowInformation(string message) => PresentInAppDialog(new InAppDialogRequest("Plugin installed", message, "OK"));
 
     /// <summary>
     /// Loads the application icon from the published resources directory.

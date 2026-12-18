@@ -596,7 +596,8 @@ internal sealed partial class TrayPopupWindow : Window
     protected override void OnDeactivated(EventArgs args)
     {
         base.OnDeactivated(args);
-        if (DataContext is TrayPopupViewModel { IsPanelPinned: true } or TrayPopupViewModel { IsModalOpen: true } || HasOpenComboBox(this) || HasOpenContextMenu(this))
+        if (DataContext is TrayPopupViewModel { IsPanelPinned: true } or TrayPopupViewModel { IsModalOpen: true }
+            || HasDescendant(this, node => node is Controls.ComboBox { IsDropDownOpen: true } or FrameworkElement { ContextMenu.IsOpen: true }))
         {
             return;
         }
@@ -910,12 +911,9 @@ internal sealed partial class TrayPopupWindow : Window
         }
     }
 
-    /// <summary>
-    /// Returns true when a combo box in the popup is currently open.
-    /// </summary>
-    private static bool HasOpenComboBox(DependencyObject parent)
+    private static bool HasDescendant(DependencyObject parent, Func<DependencyObject, bool> predicate)
     {
-        if (parent is Controls.ComboBox { IsDropDownOpen: true })
+        if (predicate(parent))
         {
             return true;
         }
@@ -923,29 +921,7 @@ internal sealed partial class TrayPopupWindow : Window
         int childCount = VisualTreeHelper.GetChildrenCount(parent);
         for (int index = 0; index < childCount; index++)
         {
-            if (HasOpenComboBox(VisualTreeHelper.GetChild(parent, index)))
-            {
-                return true;
-            }
-        }
-
-        return false;
-    }
-
-    /// <summary>
-    /// Returns true when a context menu in the popup is currently open.
-    /// </summary>
-    private static bool HasOpenContextMenu(DependencyObject parent)
-    {
-        if (parent is FrameworkElement { ContextMenu.IsOpen: true })
-        {
-            return true;
-        }
-
-        int childCount = VisualTreeHelper.GetChildrenCount(parent);
-        for (int index = 0; index < childCount; index++)
-        {
-            if (HasOpenContextMenu(VisualTreeHelper.GetChild(parent, index)))
+            if (HasDescendant(VisualTreeHelper.GetChild(parent, index), predicate))
             {
                 return true;
             }
@@ -1078,11 +1054,7 @@ internal sealed partial class TrayPopupWindow : Window
         {
             return DwmSetWindowAttribute(handle, attribute, ref value, sizeof(int)) >= 0;
         }
-        catch (DllNotFoundException)
-        {
-            return false;
-        }
-        catch (EntryPointNotFoundException)
+        catch (Exception exception) when (exception is DllNotFoundException or EntryPointNotFoundException)
         {
             return false;
         }

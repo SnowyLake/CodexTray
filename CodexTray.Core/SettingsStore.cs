@@ -276,11 +276,7 @@ public sealed class SettingsStore
 
             return settings;
         }
-        catch (FileNotFoundException) when (!Exists())
-        {
-            return new AppSettings().Normalize();
-        }
-        catch (DirectoryNotFoundException) when (!Exists())
+        catch (Exception exception) when (exception is FileNotFoundException or DirectoryNotFoundException && !Exists())
         {
             return new AppSettings().Normalize();
         }
