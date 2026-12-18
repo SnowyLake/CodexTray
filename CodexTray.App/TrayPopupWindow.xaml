@@ -947,7 +947,11 @@
                                                        Text="{Binding Model}"
                                                        TextTrimming="CharacterEllipsis"
                                                        FontWeight="Medium"
-                                                       Style="{StaticResource SessionLogCellText}" />
+                                                       Style="{StaticResource SessionLogCellText}"
+                                                       ToolTip="{Binding Model}"
+                                                       ToolTipService.InitialShowDelay="{StaticResource ToolTipInitialShowDelay}"
+                                                       ToolTipService.ShowDuration="{StaticResource ToolTipShowDuration}"
+                                                       ToolTipOpening="SessionLogModel_ToolTipOpening" />
                                             <TextBlock Grid.Column="4"
                                                        Text="{Binding Speed}"
                                                        HorizontalAlignment="Right"

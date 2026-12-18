@@ -1,5 +1,6 @@
 using CodexTray.Core;
 using System.ComponentModel;
+using System.Globalization;
 using System.IO;
 using System.Runtime.InteropServices;
 using System.Windows;
@@ -710,6 +711,44 @@ internal sealed partial class TrayPopupWindow : Window
             viewer.ScrollToVerticalOffset(0);
             args.Handled = true;
         }
+    }
+
+    /// <summary>
+    /// Shows the full model name tooltip only when the session-log cell is truncated.
+    /// </summary>
+    private void SessionLogModel_ToolTipOpening(object sender, Controls.ToolTipEventArgs args)
+    {
+        if (sender is not Controls.TextBlock textBlock || !IsTextTrimmed(textBlock))
+        {
+            args.Handled = true;
+        }
+    }
+
+    private static bool IsTextTrimmed(Controls.TextBlock textBlock)
+    {
+        if (string.IsNullOrEmpty(textBlock.Text) || textBlock.ActualWidth <= 0)
+        {
+            return false;
+        }
+
+        double availableWidth = textBlock.ActualWidth - textBlock.Padding.Left - textBlock.Padding.Right;
+        if (availableWidth <= 0)
+        {
+            return false;
+        }
+
+        Typeface typeface = new(textBlock.FontFamily, textBlock.FontStyle, textBlock.FontWeight, textBlock.FontStretch);
+        FormattedText formattedText = new(
+            textBlock.Text,
+            CultureInfo.CurrentCulture,
+            textBlock.FlowDirection,
+            typeface,
+            textBlock.FontSize,
+            textBlock.Foreground,
+            null,
+            TextOptions.GetTextFormattingMode(textBlock),
+            VisualTreeHelper.GetDpi(textBlock).PixelsPerDip);
+        return formattedText.Width > availableWidth + 0.1;
     }
 
     /// <summary>
